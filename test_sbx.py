@@ -2952,6 +2952,25 @@ class Install(unittest.TestCase):
         self.S["ask_to_replace_menu"] = lambda *a: self.fail("another program's launcher: no question")
         code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 1); self.assertIn("another program", err); self.assertIn("different name", err); self.assertNotIn("uninstall", err)
 
+    def test_a_taken_name_offers_a_free_one_and_installs_under_it(self):
+        h = self.home; _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=anki\nExec=sbx anki %U\n"); asked = []
+        self.S["ask_to_rename"] = lambda n, alt: asked.append((n, alt)) or True
+        code, _, err = self.call("cmd_install", tar); self.assertIsNone(code, err); self.assertEqual(asked, [("anki", "anki-2")])
+        self.assertTrue(os.path.isfile(f"{h}/Apps/anki-2/anki")); self.assertTrue(os.path.isfile(f"{h}/.local/share/applications/anki-2.desktop"))
+        self.assertTrue(os.path.isfile(f"{h}/.local/share/applications/anki.desktop"))
+
+    def test_declining_the_suggested_name_installs_nothing_and_a_given_name_is_not_questioned(self):
+        h = self.home; _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=anki\nExec=sbx anki %U\n")
+        self.S["ask_to_rename"] = lambda n, alt: False
+        code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 0); self.assertIn("nothing installed", err); self.assertFalse(os.path.exists(f"{h}/Apps"))
+        self.S["ask_to_rename"] = lambda *a: self.fail("a name was given")
+        self.assertIsNone(self.call("cmd_install", tar, "anki-x")[0]); self.assertTrue(os.path.isfile(f"{h}/Apps/anki-x/anki"))
+
+    def test_free_name_takes_the_word_after_the_version(self):
+        f = self.S["free_name"]
+        self.assertEqual(f("/d/wine-11.22-staging-tkg-amd64.tar.xz", "wine"), "wine-staging")
+        self.assertEqual(f("/d/anki-26.9.4-linux-x86_64.tar.zst", "anki"), "anki-2")
+
     def test_a_menu_entry_sbx_did_not_make_is_never_asked_about_and_the_hint_does_not_name_uninstall(self):
         _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nName=anki\n")
         self.S["ask_to_replace_menu"] = lambda *a: self.fail("not ours: no question")

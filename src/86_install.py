@@ -10,6 +10,25 @@ def guess_name(src):
     return re.sub(r"[^A-Za-z0-9._+-]", "-", b).strip("-._").lower()
 
 
+PLAIN_WORDS = {"linux", "x86", "x64", "amd64", "arm64", "aarch64", "win", "windows", "bin", "portable", "release", "static", "64", "32"}
+
+
+def free_name(src, name):
+    """wine-11.22-staging-tkg-amd64.tar.xz with the name wine taken -> wine-staging; else wine-2, wine-3."""
+    b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip)$", "", os.path.basename(src.rstrip("/")), flags=re.I)
+    words = [w for w in re.split(r"[-_]", b.lower())[1:] if re.fullmatch(r"[a-z]+", w) and w not in PLAIN_WORDS]
+    taken = lambda n: find_in_path(n) or any(os.path.lexists(x) for x in (f"{APPS}/{n}", f"{user_launchers()}/{n}.desktop"))
+    for n in ([f"{name}-{words[0]}"] if words else []) + [f"{name}-{i}" for i in range(2, 100)]:
+        if not taken(n): return n
+
+
+def ask_to_rename(name, alt):
+    """True to install as ALT, False not to install, None when nothing can ask."""
+    q = f"Another program called {name} is already on this computer. Install this one as {alt} instead?"
+    if sys.stdin.isatty() and sys.stderr.isatty(): return input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
+    return ask_without_terminal(q, f"Install as {alt}?", "Install as " + alt)
+
+
 def program_kind(p):
     """'elf' for an ELF program, 'script' for a file starting with #!, else None. Libraries (.so) are not programs."""
     if re.search(r"\.so(\.|$)", os.path.basename(p)) or os.path.islink(p) or not os.path.isfile(p): return None
@@ -242,6 +261,12 @@ def cmd_install(a):
     if os.path.isdir(src) and (os.path.realpath(src) in generic_folders() or os.path.realpath(src) == HOME):
         die(f"{tilde(src)} holds all sorts of things; install the program's own folder")
     dest, link = f"{APPS}/{name}", f"{HOME}/.local/bin/{name}"
+    menu = f"{user_launchers()}/{name}.desktop"
+    if len(rest) == 1 and not yes and not is_our_install(name, src, dest, link, want_link) and (find_in_path(name) or os.path.lexists(dest) or (os.path.lexists(menu) and f"{APPS}/{name}/" not in launcher_text(menu))):
+        alt = free_name(src, name)
+        got = alt and ask_to_rename(name, alt)
+        if got is False: die("nothing installed", 0)
+        if got is True: name = alt; dest, link = f"{APPS}/{name}", f"{HOME}/.local/bin/{name}"
     me = shutil.which("sbx") or os.path.realpath(sys.argv[0])
     if os.path.basename(me) != "sbx": die("can't tell where sbx is installed; start this command by the name sbx")
     replace = False
