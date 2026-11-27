@@ -186,6 +186,13 @@ def ask_to_replace(name, dest):
     return ask_without_terminal(q, f"Update {name}?", "Update")
 
 
+def ask_to_replace_menu(name, menu):
+    """True, False, or None when nothing can ask."""
+    q = f"A menu entry for {name} made by sbx already exists ({tilde(menu)}), but no program is installed under that name. Replace it?"
+    if sys.stdin.isatty() and sys.stderr.isatty(): return input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
+    return ask_without_terminal(q, f"Replace the {name} menu entry?", "Replace")
+
+
 def archive_stamp(src):
     """size:mtime of an archive, the way ajail stamps an AppImage; None for a folder."""
     if not os.path.isfile(src): return None
@@ -246,9 +253,23 @@ def cmd_install(a):
         if got is False: die("nothing installed", 0)
         replace = got is True
         want_link = want_link or (replace and is_sbx_link(link))
-    for p, what in (() if replace else ((dest, "a program folder"), (link, "a command"), (f"{INSTALLED}/{name}", "an install record"), (f"{user_launchers()}/{name}.desktop", "a menu entry"))):
-        if p == link and not want_link: continue
-        if os.path.lexists(p): die(f"{tilde(p)} already exists ({what}). Pick another NAME, or remove the old one first: sbx uninstall {name}")
+    menu = f"{user_launchers()}/{name}.desktop"
+    clash = [] if replace else [(p, what) for p, what in ((dest, "a program folder"), (link, "a command"), (f"{INSTALLED}/{name}", "an install record"), (menu, "a menu entry"))
+                                if not (p == link and not want_link) and os.path.lexists(p)]
+    if clash:
+        text = launcher_text(menu)
+        mine = [c[0] for c in clash] == [menu] and "X-Sbx-Sandboxed=true" in text
+        leftover = mine and f"{APPS}/{name}/" in text                    # install of this name whose folder is gone
+        copy = mine and not leftover
+        got = None if yes or not leftover else ask_to_replace_menu(name, menu)
+        if got is False: die("nothing installed", 0)
+        if got is not True:
+            p, what = clash[0]
+            if os.path.isfile(f"{INSTALLED}/{name}"): fix_hint = f"remove the old one first: sbx uninstall {name}"
+            elif leftover: fix_hint = f"remove the old one first: sbx desktop --remove {name}"
+            elif copy: fix_hint = f"it is the sandboxed launcher of another program called {name} (sbx desktop). Give this one a different name: sbx install ... NEWNAME"
+            else: fix_hint = "or move it away yourself (sbx didn't make it)"
+            die(f"{tilde(p)} already exists ({what}). " + ("" if copy else "Pick another NAME, ") + fix_hint)
     other = None if yes else find_in_path(name)                         # a program of that name that is not this one: they would share a home
     if other:
         if not ask_about_same_name(name, other): die("nothing installed", 0)

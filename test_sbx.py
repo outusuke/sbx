@@ -2928,6 +2928,42 @@ class Install(unittest.TestCase):
         finally: S["shutil"].which = real
         self.assertEqual(calls, [["anki", "--yes", "--trash"]])
 
+    def leftover_menu(self, text=None):
+        text = text or f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=anki\nExec=sbx --name=anki {self.home}/Apps/anki/anki %U\n"
+        d = f"{self.home}/.local/share/applications"; os.makedirs(d, exist_ok=True)
+        with open(f"{d}/anki.desktop", "w") as f: f.write(text)
+        return f"{d}/anki.desktop"
+
+    def test_a_left_over_sbx_menu_entry_alone_is_asked_about_and_replaced(self):
+        h = self.home; _, tar = self.program(); menu = self.leftover_menu(); asked = []
+        self.S["ask_to_replace_menu"] = lambda n, m: asked.append((n, m)) or True
+        code, _, err = self.call("cmd_install", tar); self.assertIsNone(code, err); self.assertEqual(asked, [("anki", menu)])
+        self.assertTrue(os.path.isfile(f"{h}/Apps/anki/anki")); self.assertTrue(os.path.isfile(f"{h}/.config/sbx/installed/anki"))
+        with open(menu) as f: self.assertIn("--name=anki", f.read())
+
+    def test_declining_to_replace_a_left_over_menu_entry_changes_nothing(self):
+        h = self.home; _, tar = self.program(); menu = self.leftover_menu()
+        self.S["ask_to_replace_menu"] = lambda n, m: False
+        code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 0); self.assertIn("nothing installed", err)
+        self.assertFalse(os.path.exists(f"{h}/Apps/anki")); self.assertTrue(os.path.isfile(menu))
+
+    def test_an_sbx_copy_of_a_system_launcher_is_not_replaced_and_the_hint_says_to_rename(self):
+        _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=anki\nExec=sbx anki %U\n")
+        self.S["ask_to_replace_menu"] = lambda *a: self.fail("another program's launcher: no question")
+        code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 1); self.assertIn("another program", err); self.assertIn("different name", err); self.assertNotIn("uninstall", err)
+
+    def test_a_menu_entry_sbx_did_not_make_is_never_asked_about_and_the_hint_does_not_name_uninstall(self):
+        _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nName=anki\n")
+        self.S["ask_to_replace_menu"] = lambda *a: self.fail("not ours: no question")
+        code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 1); self.assertIn("already exists", err); self.assertNotIn("sbx uninstall", err)
+
+    def test_a_left_over_menu_entry_with_yes_or_no_way_to_ask_is_refused_with_a_working_hint(self):
+        _, tar = self.program(); self.leftover_menu()
+        self.S["ask_to_replace_menu"] = lambda *a: self.fail("--yes must not ask")
+        code, _, err = self.call("cmd_install", tar, "--yes"); self.assertEqual(code, 1); self.assertIn("sbx desktop --remove anki", err); self.assertNotIn("sbx uninstall", err)
+        self.S["ask_to_replace_menu"] = lambda n, m: None
+        code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 1); self.assertIn("sbx desktop --remove anki", err)
+
     def test_declining_to_replace_changes_nothing(self):
         h = self.home; tar = self.installed_anki(); self.S["ask_to_replace"] = lambda n, d: False
         code, _, err = self.call("cmd_install", tar)
