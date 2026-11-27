@@ -4629,6 +4629,16 @@ class Gui(unittest.TestCase):
         with mock.patch.object(run, "run") as r, mock.patch.dict(G, {"forget_program": mock.MagicMock()}):
             G["Win"].remove_program(win, "app"); r.assert_not_called(); G["forget_program"].assert_called_once_with("app")
 
+    def test_forgetting_a_program_sbx_did_not_install_takes_out_its_menu_entries_and_link(self):
+        G = self.G; win = mock.MagicMock(); G["program_running"] = lambda n: False
+        d = f"{G['HOME']}/.local/share/applications"; os.makedirs(d, exist_ok=True)
+        for f, ex in (("wine.desktop", "sbx --app-id=wine wine start"), ("wine-wordpad.desktop", "sbx --app-id=wine-wordpad --name=wine wine wordpad.exe")):
+            with open(f"{d}/{f}", "w") as fh: fh.write(f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=x\nExec=/usr/local/bin/{ex}\n")
+        ok = types.SimpleNamespace(returncode=0, stdout="", stderr=""); win.run_desktop = mock.MagicMock(return_value=ok)
+        with mock.patch.dict(G, {"forget_program": mock.MagicMock(), "link_is_ours": lambda n: False}):
+            G["Win"].remove_program(win, "wine"); G["forget_program"].assert_called_once_with("wine")
+        self.assertEqual(sorted(c[0][0][-1] for c in win.run_desktop.call_args_list), ["wine", "wine-wordpad"])
+
     def test_is_installed_means_sbx_install_recorded_it(self):
         G = self.G; os.makedirs(G["INSTALLED"], exist_ok=True)
         self.assertFalse(G["is_installed"]("app")); self.assertFalse(G["is_installed"](None))

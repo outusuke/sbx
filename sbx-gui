@@ -1627,7 +1627,7 @@ class Win(Adw.ApplicationWindow):
             installed = is_installed(scope)
             body = "Its settings are deleted and its private home is moved to the Trash, where you can restore it from. "
             if installed: body += f"It was made by sbx install, so its folder ~/Apps/{scope} is moved to the Trash too, with its terminal link and app menu launcher."
-            elif link_is_ours(scope) or launcher_is_ours(scope): body += "Its terminal link and app menu launcher stay: turn those off first if you don't want them."
+            elif link_is_ours(scope) or launcher_is_ours(scope): body += "Its terminal link and the app menu entries sbx made for it are removed too; the system's original menu entries come back."
             if len(start_variants(scope)) > 1: body += f" Another program also starts under the name {scope}: it is not removed, but it loses the saved data and settings it shares with this one."
             body = body.rstrip()
             xg = Adw.PreferencesGroup(description=body)
@@ -2422,6 +2422,13 @@ class Win(Adw.ApplicationWindow):
         if is_installed(name):                                              # made by sbx install: its folder, link and menu entry go too (to the Trash)
             err = self.run_uninstall(name)
             if err: return self.alert("Couldn't uninstall", err)
+        else:
+            ids = [m["id"] for m in family_members(name)] + ([name] if launcher_is_ours(name) and name not in [m["id"] for m in family_members(name)] else [])
+            for i in ids:
+                r = self.run_desktop([sbx_cmd(), "desktop", "--remove", i])
+                if r is None: return
+                if r.returncode != 0: return self.alert("Couldn't take out a menu entry", (r.stderr or r.stdout).strip()[-700:] or f"Exit code {r.returncode}")
+            if link_is_ours(name): subprocess.run([sbx_cmd(), "link", "--remove", name], capture_output=True, text=True, timeout=15)
         try: forget_program(name)
         except GLib.Error as e:
             return self.alert("Couldn't move its private home to the Trash", e.message)
