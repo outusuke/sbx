@@ -737,6 +737,7 @@ def failure_reason(text, rc):
     sbx's own notices ("sbx: ...") are left out, so they don't pass for the reason; they stay when nothing else was printed."""
     segs = [re.sub(r"^(\s*\d+%)+\s*", "", x).strip() for x in re.split(r"[\r\n\x08]+", text)]
     segs = [x for x in segs if x]
+    if segs and segs[-1].startswith("sbx:"): return segs[-1]
     segs = [x for x in segs if not x.startswith("sbx:")] or segs
     segs = [x for i, x in enumerate(segs) if i == 0 or x != segs[i - 1]]      # a repeated line says nothing new
     return " ".join(segs[-3:]) or f"exit code {exit_code(rc)}"

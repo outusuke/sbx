@@ -39,7 +39,7 @@ def program_kind(p):
     return "elf" if h == b"\x7fELF" else "script" if h[:2] == b"#!" else None
 
 
-def pick_launcher(root, name, given=None):
+def pick_launcher(root, name, given=None, alias=None):
     """The launcher of a program folder, as a path relative to it: the one named by --launcher, else the only executable program at
     its top (or in bin/), else the one named like the program. Dies listing the candidates when it can't tell."""
     if given:
@@ -51,7 +51,8 @@ def pick_launcher(root, name, given=None):
         except OSError: continue
         cand = [f"{d}/{n}" for n in names if program_kind(f"{d}/{n}") and os.access(f"{d}/{n}", os.X_OK)]
         if len(cand) == 1: return os.path.relpath(cand[0], root)
-        like = [c for c in cand if re.sub(r"[^a-z0-9]", "", os.path.basename(c).lower()) == re.sub(r"[^a-z0-9]", "", name.lower())]
+        norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+        like = [c for c in cand if norm(os.path.basename(c)) in (norm(name), norm(alias or name))]
         if len(like) == 1: return os.path.relpath(like[0], root)
         if cand:
             die("can't tell which file starts the program: " + ", ".join(os.path.relpath(c, root) for c in cand) + ". Say which: sbx install ... --launcher PATH")
@@ -261,7 +262,7 @@ def cmd_install(a):
     if os.path.isdir(src) and (os.path.realpath(src) in generic_folders() or os.path.realpath(src) == HOME):
         die(f"{tilde(src)} holds all sorts of things; install the program's own folder")
     dest, link = f"{APPS}/{name}", f"{HOME}/.local/bin/{name}"
-    menu = f"{user_launchers()}/{name}.desktop"
+    menu, guessed = f"{user_launchers()}/{name}.desktop", name
     if len(rest) == 1 and not yes and not is_our_install(name, src, dest, link, want_link) and (find_in_path(name) or os.path.lexists(dest) or (os.path.lexists(menu) and f"{APPS}/{name}/" not in launcher_text(menu))):
         alt = free_name(src, name)
         got = alt and ask_to_rename(name, alt)
@@ -318,7 +319,7 @@ def cmd_install(a):
             root = f"{tmp}/{top[0]}" if len(top) == 1 and os.path.isdir(f"{tmp}/{top[0]}") and not os.path.islink(f"{tmp}/{top[0]}") else tmp
             bad = link_escapes(root)
             if bad: die(f"the archive holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
-        rel = pick_launcher(root, name, launcher)
+        rel = pick_launcher(root, name, launcher, guessed)
         if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))    # after unpacking, so a bad archive keeps the old one
         progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
         if os.path.isdir(src): shutil.move(root, dest)

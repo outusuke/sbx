@@ -2966,6 +2966,17 @@ class Install(unittest.TestCase):
         self.S["ask_to_rename"] = lambda *a: self.fail("a name was given")
         self.assertIsNone(self.call("cmd_install", tar, "anki-x")[0]); self.assertTrue(os.path.isfile(f"{h}/Apps/anki-x/anki"))
 
+    def test_a_renamed_install_still_finds_its_launcher_by_the_old_name(self):
+        d = f"{self.home}/w"; os.makedirs(f"{d}/bin")
+        for n in ("wine", "wineserver"):
+            with open(f"{d}/bin/{n}", "w") as f: f.write("#!/bin/sh\n")
+            os.chmod(f"{d}/bin/{n}", 0o755)
+        self.assertEqual(self.S["pick_launcher"](d, "wine-staging", None, "wine"), "bin/wine")
+
+    def test_the_last_sbx_line_is_the_reason_a_failed_install_gives(self):
+        r = self.S["failure_reason"]("unpacking: 10 files... unpacked 20 files\nsbx: can't tell which file starts the program: bin/a, bin/b\n", 1)
+        self.assertEqual(r, "sbx: can't tell which file starts the program: bin/a, bin/b")
+
     def test_free_name_takes_the_word_after_the_version(self):
         f = self.S["free_name"]
         self.assertEqual(f("/d/wine-11.22-staging-tkg-amd64.tar.xz", "wine"), "wine-staging")
