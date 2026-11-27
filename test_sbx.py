@@ -2952,6 +2952,15 @@ class Install(unittest.TestCase):
         self.S["ask_to_replace_menu"] = lambda *a: self.fail("another program's launcher: no question")
         code, _, err = self.call("cmd_install", tar); self.assertEqual(code, 1); self.assertIn("another program", err); self.assertIn("different name", err); self.assertNotIn("uninstall", err)
 
+    def test_uninstall_also_removes_the_other_menu_entries_in_the_sandbox(self):
+        h = self.home; _, tar = self.program(); self.assertIsNone(self.call("cmd_install", tar)[0])
+        extra = f"{h}/.local/share/applications/anki-viewer.desktop"
+        with open(extra, "w") as f: f.write("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=Viewer\nExec=/usr/local/bin/sbx --name=anki viewer %f\n")
+        other = f"{h}/.local/share/applications/other.desktop"
+        with open(other, "w") as f: f.write("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=Other\nExec=/usr/local/bin/sbx --name=other other %f\n")
+        self.assertIsNone(self.call("cmd_uninstall", "anki", "--yes")[0])
+        self.assertFalse(os.path.exists(extra)); self.assertFalse(os.path.exists(f"{h}/.local/share/applications/anki.desktop")); self.assertTrue(os.path.exists(other))
+
     def test_a_taken_name_offers_a_free_one_and_installs_under_it(self):
         h = self.home; _, tar = self.program(); self.leftover_menu("[Desktop Entry]\nX-Sbx-Sandboxed=true\nName=anki\nExec=sbx anki %U\n"); asked = []
         self.S["ask_to_rename"] = lambda n, alt: asked.append((n, alt)) or True

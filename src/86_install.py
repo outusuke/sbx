@@ -414,7 +414,7 @@ def cmd_uninstall(a):
     elif made: warn(f"{made} is not inside {tilde(dest)}; the program's files were left where they are")
     link = f"{HOME}/.local/bin/{name}"
     if is_sbx_link(link): os.unlink(link); print(f"removed {tilde(link)}")
-    for p in our_launchers(name): os.unlink(p); print(f"removed {tilde(p)}")
+    for p in dict.fromkeys(our_launchers(name) + our_launchers(name, by_program=True)): os.unlink(p); print(f"removed {tilde(p)}")
     os.unlink(rec); remove_icons(name)
     if shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", user_launchers()], stderr=subprocess.DEVNULL)
     left = [x for x in (f"{HOMES}/{name}", f"{CONF}/apps/{name}.conf") if os.path.exists(x)]
