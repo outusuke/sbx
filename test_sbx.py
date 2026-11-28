@@ -5329,7 +5329,7 @@ class ReportPortals(unittest.TestCase):
                 f.write("#!/bin/sh\ncase \"$*\" in *Properties.Get*) echo '(<uint32 2>,)';; "
                         "*) echo 'Error: GDBus.Error:org.freedesktop.DBus.Error.InvalidArgs: no arguments' >&2; exit 1;; esac\n")
             os.chmod(fake, 0o755)
-            r = subprocess.run([sys.executable, f"{HERE}/sbx-report", *args], capture_output=True, text=True, timeout=60,
+            r = subprocess.run([sys.executable, f"{HERE}/sbx-report", *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
                                env={**os.environ, "PATH": d + ":" + os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"})
         return r.stdout
 
