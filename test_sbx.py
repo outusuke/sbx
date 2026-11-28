@@ -927,7 +927,7 @@ class Units(unittest.TestCase):
         d = f"{self.tmp}/run4/sbx"
         sec, resolv = f"{d}/{os.getpid()}.seccomp", f"{d}/{os.getpid()}.resolv.conf"
         self.assertEqual(st["fds"], []); self.assertEqual(st["keep"], [])                 # pasta would close anything inherited
-        self.assertEqual(st["wrap"][-2:], ["sh", sec])
+        self.assertEqual(st["wrap"][-3:], ["sh", st["status"], sec])                     # the files the shell opens: bwrap's status file, then the filter
         self.assertEqual(cmd[cmd.index("--seccomp") + 1], "9")
         with open(sec, "rb") as f: self.assertEqual(f.read(), S["seccomp_program"](S["platform"].machine(), ["io_uring"]))
         with open(resolv) as f: self.assertEqual(f.read(), "nameserver 169.254.1.1\n")
@@ -2828,6 +2828,7 @@ class Install(unittest.TestCase):
         self.S["warn"] = self.warned.append
         self.S["ask_about_same_name"] = lambda n, o: True                                              # (the real ones may open a dialog)
         self.S["ask_to_install"] = lambda n, s, d: True
+        self.S["ask_to_rename"] = lambda n, alt: None                                                  # nothing can ask: tests that want a rename set their own
         self.dl = f"{self.tmp}/dl"; os.makedirs(self.dl)
 
     def dynamic_elf(self):
@@ -5433,7 +5434,13 @@ class Isolation(unittest.TestCase):
         marker = "sleep 61.5"
         took, _ = self.leftover("lingerer", marker)
         self.assertGreaterEqual(took, linger - 0.5); self.assertLess(took, linger + 5)
-        alive = [p for p in os.listdir("/proc") if p.isdigit() and marker.split()[1] in open(f"/proc/{p}/cmdline", "rb").read().decode(errors="replace")]
+        alive = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit(): continue
+            try:
+                with open(f"/proc/{p}/cmdline", "rb") as f: line = f.read().decode(errors="replace")
+            except OSError: continue                                  # it ended between the listing and the read
+            if marker.split()[1] in line: alive.append(p)
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
     def test_leftovers_that_are_still_running_get_a_sigterm_to_save_before_the_sigkill(self):
@@ -5725,7 +5732,7 @@ class Isolation(unittest.TestCase):
     def test_desktop_refuses_ids_that_are_paths(self):
         marked = f"{self.home}/.local/share/x.desktop"; os.makedirs(os.path.dirname(marked), exist_ok=True)
         with open(marked, "w") as f: f.write("[Desktop Entry]\nX-Sbx-Sandboxed=true\n")
-        for bad in ("../x", "a/b", ".hidden", "x*"):
+        for bad in ("../x", "a/b", ".hidden"):      # (x* is a glob now, not a path)
             r = self.sbx_run("desktop", "--remove", bad)
             self.assertNotEqual(r.returncode, 0, bad); self.assertIn("not a launcher id", r.stderr, bad)
         self.assertTrue(os.path.exists(marked), "a file outside applications/ was removed")
