@@ -70,6 +70,8 @@ TRAY_IDS = range(1, 4)
 # otherwise ask the desktop whether a screen reader is on (they can't reach it from the sandbox) turn their accessibility support on: Qt, and
 # Firefox and other GNOME programs.
 A11Y_ENV = {"QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1", "GNOME_ACCESSIBILITY": "1"}
+# linger: unset (or forever) lets what the program leaves behind after it exits run as long as it likes: the sandbox lives until its last
+# process is gone, like bubblewrap's own init (a second Firefox profile started from the first one's menu). linger=N ends it after N seconds.
 # Settings (key=value files) and their defaults. Lists: LISTS. Text values: LIMITS (a pattern each value must match).
 SCALARS = {"net": True, "net_private": False, "private": False, "wayland": True, "wayland_strict": False, "x11": False, "gpu": True,
            "sound": True, "gpu_render_only": False, "portals": True, "hostname": False, "privacy": False, "userns": False, "mount_api": False, "allow_32bit": False, "theme": True, "camera": False,
@@ -82,7 +84,7 @@ _SHARE_ONE = "(?:" + "|".join(SHARE_DIRS) + ")"
 LISTS = ("whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own")
 # gtk_portal is a value too: auto (or no line), 1 or 0. With portals=1 it decides whether GTK_USE_PORTAL=1 is set: auto sets it, except
 # when the host's cursor size is 0 (the one confirmed GTK crash); 1 and 0 force it on or off.
-LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1",
+LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1", "linger": r"\d+|forever",
           "share_dirs": _SHARE_ONE + r"(?:\s*,\s*" + _SHARE_ONE + ")*", "args": r"[^\n]*"}
 # Folders in your home that hold secrets. Sharing one (or a folder around one) needs allow_sensitive=1 / --allow-sensitive.
 SENSITIVE = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials", ".password-store", ".config/gcloud",
@@ -463,14 +465,19 @@ def private_net(cfg):
 DNS_FWD = "169.254.1.1"
 PASTA = ["pasta", "--quiet", "--config-net", "--no-map-gw", "--dns-forward", DNS_FWD,
          "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]
-LINGER_GRACE = 5    # how long what the program left behind may keep running after it exits
+LINGER_GRACE = 5    # what linger=5 means in the tests and docs: the old limit. The default is no limit: the program handles its own exit
 STOP_GRACE = 5      # seconds between SIGTERM and SIGKILL when sbx is told to stop
 SEC_FD = 9      # pasta closes inherited descriptors, so bwrap's seccomp filter is re-opened from a file inside it
 INFO_FD = 8     # and the file bwrap writes its --info-fd to likewise (one digit: dash, the usual /bin/sh, can't open "10>file")
 STATUS_FD = 7   # likewise for --json-status-fd, which gives sbx the sandbox's init pid
 
 
-def net_wrap(files=()):
+def linger_seconds(v):
+    """The linger setting as seconds; None (unset, or "forever") means no limit: what the program leaves behind may run for as long as it likes."""
+    return None if v in (None, "", "forever") else int(v)
+
+
+def net_wrap(files=(), linger=None):
     """The words that go in front of bwrap to run it inside pasta. FILES is a list of (descriptor, "<" to read or ">" to write, path):
     a shell first opens each file as that descriptor, which bwrap then inherits."""
     if not files: return PASTA
@@ -478,7 +485,8 @@ def net_wrap(files=()):
     # No exec: when bwrap's outer process exits, pasta's pid namespace ends and the kernel SIGKILLs everything in it, so this shell stays
     # as pid 1 there, waits for the leftovers (w: until only it is left in /proc, or N polls of 0.05 s), then SIGTERM, then SIGKILL.
     wait = 'w() { n=$1; i=0; while [ $i -lt $n ]; do set -- /proc/[0-9]*; [ $# -le 1 ] && return 0; sleep 0.05; i=$((i+1)); done; return 1; }'
-    tail = f'"$@"; rc=$?; {wait}; w {LINGER_GRACE * 20} || {{ kill -TERM -1; w {STOP_GRACE * 20} || kill -KILL -1; }}; exit $rc'
+    if linger_seconds(linger) is None: tail = f'"$@"; rc=$?; {wait}; until w 20; do :; done; exit $rc'     # sbx ends what is left when it is told to stop
+    else: tail = f'"$@"; rc=$?; {wait}; w {linger_seconds(linger) * 20} || {{ kill -TERM -1; w {STOP_GRACE * 20} || kill -KILL -1; }}; exit $rc'
     return PASTA + ["/bin/sh", "-c", f'{opens}; shift {len(files)}; {tail}', "sh"] + [path for _, _, path in files]
 
 
@@ -2112,7 +2120,7 @@ def build(prog, args, live=False, o=None):
     if live: hint_args(args, cwd, shared)
     limits = [f"-p{p}={cfg[k]}" for k, p in (("memory", "MemoryMax"), ("tasks", "TasksMax"), ("cpu", "CPUQuota")) if cfg[k]]
     if limits: state["prefix"] = ["systemd-run", "--user", "--scope", "--quiet"] + limits + ["--"]
-    if priv: state["wrap"] = net_wrap(wrapfiles)
+    if priv: state["wrap"] = net_wrap(wrapfiles, cfg["linger"])
     return name, a + ["--chdir", cwd or HOME, "--"] + ([loader] if loader else []) + [exe] + shlex.split(cfg["args"]) + args, state
 
 
@@ -2241,7 +2249,12 @@ def signal_tree(tree, sig):
 
 
 def end_leftovers(init, grace, stopped):
-    """Wait GRACE for init, then SIGTERM what is left so it can save, then SIGKILL init. Returns "", "term" or "kill"."""
+    """Wait GRACE for init, then SIGTERM what is left so it can save, then SIGKILL init. Returns "", "term" or "kill".
+    GRACE None: wait for as long as anything is left, until sbx is told to stop; then as for any stop."""
+    if grace is None:
+        while not stopped[0]:
+            if wait_exit(*init, 0.5): return ""
+        grace = STOP_GRACE
     if wait_exit(*init, grace): return ""
     if not stopped[0]:
         signal_tree(descendants(init[0]), signal.SIGTERM)
@@ -2434,8 +2447,8 @@ def run(prog, args, opts):
         for t in ts: t.start()
         rc = p.wait()
         note_init()
-        how = end_leftovers(init[0], STOP_GRACE if stopped[0] else LINGER_GRACE, stopped) if init else ""
-        if how: log(f"LEFTOVER still running after {LINGER_GRACE}s: ended with {'SIGTERM' if how == 'term' else 'SIGKILL'}", name)
+        how = end_leftovers(init[0], STOP_GRACE if stopped[0] else linger_seconds(cfg["linger"]), stopped) if init else ""
+        if how: log(f"LEFTOVER still running after {STOP_GRACE if stopped[0] or linger_seconds(cfg['linger']) is None else linger_seconds(cfg['linger'])}s: ended with {'SIGTERM' if how == 'term' else 'SIGKILL'}", name)
         if stopped[0]: finish_tree(tree, STOP_GRACE)
         for t in ts: t.join(2)
     finally:
@@ -2464,7 +2477,7 @@ FLAGS = {"--net=none": ("net", False), "--net-private": ("net_private", True), "
          **{"--" + k.replace("_", "-"): (k, True) for k in (*PORTAL_EXTRA, *PORTAL_DEFAULT_ON, "portal_file_transfer")},
          **{"--no-" + k.replace("_", "-"): (k, False) for k in (*PORTAL_TOGGLES, *PORTAL_DEFAULT_ON, "portal_file_transfer")}}
 VALUE_FLAGS = {"--whitelist": "whitelist", "--read-only": "read_only", "--env": "env", "--setenv": "setenv",
-               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--gtk-portal": "gtk_portal", "--name": "name",
+               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
                "--loader": "loader", "--app-id": "app_id"}
 APP_ID = r"[A-Za-z0-9._+-]{1,255}"       # what a desktop file name (without .desktop) may hold; a window id for the compositor
 COMMANDS = ("preview", "show", "doctor", "clean", "reset", "link", "desktop", "open", "schema", "list", "stop", "rebind", "export", "import", "install", "uninstall")
@@ -2524,6 +2537,7 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "  --own=NAME             let the program own this session-bus name, e.g. org.mozilla.firefox.* (xdg-dbus-proxy); it can talk to it too\n"
          "  --bluetooth --battery --avahi   Bluetooth (org.bluez), battery and power state (UPower), network service discovery (Avahi): through the system bus (xdg-dbus-proxy)\n"
          "  --memory=2G --tasks=512 --cpu=200%   limits (systemd-run --user)\n"
+         "  --linger=SECONDS       end what the program leaves behind after it exits after this long (default: never; the sandbox ends with its last process or sbx stop)\n"
          "  --gtk-portal=auto|1|0  tell GTK programs to use the file chooser portal (with --portals): auto does, except where the host's cursor size is 0\n"
          "  --name=NAME            use another private home and settings name than the program's\n"
          "  --app-id=ID            the id the desktop is told the program has, so it finds the launcher (a launcher's file name without .desktop; sbx desktop sets it)\n"

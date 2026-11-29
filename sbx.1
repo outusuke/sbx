@@ -427,6 +427,12 @@ Let the program use org.bluez (Bluetooth), org.freedesktop.UPower (battery and p
 (network service discovery, Cast) on the system bus, through xdg\-dbus\-proxy. Each opens that one name and nothing else.
 Bluetooth can reach nearby devices even with net=0, and Avahi lists the names of services on your local network.
 .TP
+.BR \-\-linger=SECONDS
+End what the program leaves behind after it exits once it has run this many seconds (SIGTERM, then SIGKILL 5 seconds later). By default there is no limit: the program handles its own exit, so a second Firefox profile started from the first one's menu keeps running, and the sandbox ends with its last process or on
+.BR "sbx stop" .
+Setting:
+.BR linger .
+.TP
 .BR \-\-memory=2G ", " \-\-tasks=512 ", " \-\-cpu=200%
 Resource limits, through
 .BR "systemd\-run \-\-user" .
@@ -517,7 +523,7 @@ removes only the private home.
 args is a line of command\-line arguments, split like a shell would (quotes work), that sbx puts after the program name and before
 any arguments given at start. For example args=\-\-profile work. An unclosed quote is reported and the line ignored.
 .PP
-Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks,
+Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks, linger,
 cpu (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
 .PP
 .B sbx show

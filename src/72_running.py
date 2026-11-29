@@ -126,7 +126,12 @@ def signal_tree(tree, sig):
 
 
 def end_leftovers(init, grace, stopped):
-    """Wait GRACE for init, then SIGTERM what is left so it can save, then SIGKILL init. Returns "", "term" or "kill"."""
+    """Wait GRACE for init, then SIGTERM what is left so it can save, then SIGKILL init. Returns "", "term" or "kill".
+    GRACE None: wait for as long as anything is left, until sbx is told to stop; then as for any stop."""
+    if grace is None:
+        while not stopped[0]:
+            if wait_exit(*init, 0.5): return ""
+        grace = STOP_GRACE
     if wait_exit(*init, grace): return ""
     if not stopped[0]:
         signal_tree(descendants(init[0]), signal.SIGTERM)

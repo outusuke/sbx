@@ -5746,13 +5746,19 @@ class Isolation(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return time.time() - t, f"{self.home}/.sbx-homes/{name}"
 
+    def test_by_default_what_a_program_leaves_running_is_left_alone(self):
+        late = 'sleep 7; echo late > "$HOME/late"'                     # a second Firefox profile outliving the first one
+        took, home = self.leftover("keeper", late)
+        self.assertGreaterEqual(took, 6.5, "sbx ended the sandbox before the leftover was done")
+        with open(f"{home}/late") as f: self.assertEqual(f.read(), "late\n")
+
     def test_what_a_program_leaves_running_gets_to_finish_and_is_then_ended(self):
         linger = load_sbx()["LINGER_GRACE"]
-        took, home = self.leftover("lazysaver", 'sleep 1; echo saved > "$HOME/saved"')
+        took, home = self.leftover("lazysaver", 'sleep 1; echo saved > "$HOME/saved"', "--linger=5")
         with open(f"{home}/saved") as f: self.assertEqual(f.read(), "saved\n")              # the lazy write a wineserver does
         self.assertLess(took, linger, "sbx waited for the init longer than needed")
         marker = "sleep 61.5"
-        took, _ = self.leftover("lingerer", marker)
+        took, _ = self.leftover("lingerer", marker, "--linger=5")
         self.assertGreaterEqual(took, linger - 0.5); self.assertLess(took, linger + 5)
         alive = []
         for p in os.listdir("/proc"):
@@ -5766,10 +5772,10 @@ class Isolation(unittest.TestCase):
     def test_leftovers_that_are_still_running_get_a_sigterm_to_save_before_the_sigkill(self):
         linger = load_sbx()["LINGER_GRACE"]
         saver = "trap 'echo saved > \"$HOME/saved\"; exit 0' TERM; sleep 61.5 & wait"        # saves only on SIGTERM
-        took, home = self.leftover("persistent", saver)
+        took, home = self.leftover("persistent", saver, "--linger=5")
         with open(f"{home}/saved") as f: self.assertEqual(f.read(), "saved\n")
         self.assertGreaterEqual(took, linger - 0.5); self.assertLess(took, linger + 3, "sbx waited for the SIGKILL grace although the SIGTERM was enough")
-        took, home = self.leftover("deaf", "trap '' TERM; sleep 61.7")  # needs the SIGKILL
+        took, home = self.leftover("deaf", "trap '' TERM; sleep 61.7", "--linger=5")  # needs the SIGKILL
         stop = load_sbx()["STOP_GRACE"]
         self.assertGreaterEqual(took, linger + stop - 0.5); self.assertLess(took, linger + stop + 5)
         alive = [p for p in os.listdir("/proc") if p.isdigit() and "61.7" in open(f"/proc/{p}/cmdline", "rb").read().decode(errors="replace")]
@@ -5780,7 +5786,7 @@ class Isolation(unittest.TestCase):
         if subprocess.run(["pasta", "--quiet", "--config-net", "--", "true"], capture_output=True, timeout=30).returncode != 0:
             self.skipTest("pasta cannot start here")      # also covers a missing or unusable /dev/net/tun
         linger = load_sbx()["LINGER_GRACE"]
-        took, home = self.leftover("pastasaver", "trap 'echo saved > \"$HOME/saved\"; exit 0' TERM; sleep 61.3 & wait", "--net-private")
+        took, home = self.leftover("pastasaver", "trap 'echo saved > \"$HOME/saved\"; exit 0' TERM; sleep 61.3 & wait", "--net-private", "--linger=5")
         with open(f"{home}/saved") as f: self.assertEqual(f.read(), "saved\n")            # pasta's namespace ending must not SIGKILL it first
         self.assertGreaterEqual(took, linger - 0.5); self.assertLess(took, linger + 3)
         t = time.time(); r = self.sbx_run("--ignore-config", "--no-portals", "--net-private", "/bin/true", env={"XDG_RUNTIME_DIR": f"{self.T}/run-true"})
