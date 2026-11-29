@@ -5335,6 +5335,21 @@ class Gui(unittest.TestCase):
         self.assertEqual(view("anki", {"error": "No network"}), [("note", "Couldn't look it up", "No network")])
         self.assertEqual([r[0] for r in view("anki", {"choose": ["a.b.c", "d.e.c"]})], ["note", "pick", "pick"])
 
+    def test_a_flathub_row_has_a_button_that_copies_the_name_alone(self):
+        G = self.G; gtk = G["Gtk"]; win = mock.MagicMock()
+        G["Win"].flathub_group(win, "anki")
+        self.assertFalse([c for c in gtk.Button.call_args_list if c[1].get("icon_name") == "edit-copy-symbolic"], "nothing is listed before a lookup")
+        with mock.patch.dict(G, {"flathub_outcome": lambda scope, i=None: {"id": "org.mozilla.firefox", "saved": False, "entries": [("talk", "org.freedesktop.FileManager1")]},
+                                 "threading": types.SimpleNamespace(Thread=lambda target, daemon: types.SimpleNamespace(start=target)),
+                                 "GLib": types.SimpleNamespace(idle_add=lambda f: f())}):
+            click = [c[0][1] for c in gtk.Button.return_value.connect.call_args_list if c[0][0] == "clicked"][0]
+            click(None)
+        copy = [c for c in gtk.Button.call_args_list if c[1].get("icon_name") == "edit-copy-symbolic"]
+        self.assertEqual(len(copy), 1); self.assertIn("search", copy[0][1]["tooltip_text"])
+        copy_click = [c[0][1] for c in gtk.Button.return_value.connect.call_args_list if c[0][0] == "clicked"][-2]
+        copy_click(None)
+        win.copy_text.assert_called_once_with("org.freedesktop.FileManager1", "Copied org.freedesktop.FileManager1")
+
     def test_pressing_add_on_a_flathub_row_saves_that_list_entry(self):
         G = self.G
         win = types.SimpleNamespace(refresh_program_page=mock.Mock(), toasts=mock.Mock())

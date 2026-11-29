@@ -2534,7 +2534,10 @@ class Win(Adw.ApplicationWindow):
                     b.connect("clicked", lambda _b, i=v[0]: go(i))
                     row.add_suffix(b)
                 else:
-                    row = Adw.ActionRow(title=v[2], subtitle=v[3], use_markup=False)
+                    row = Adw.ActionRow(title=v[2], subtitle=v[3], title_selectable=True, use_markup=False)
+                    cp = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Copy the name, to search for what it does")
+                    cp.connect("clicked", lambda _b, name=v[1]: self.copy_text(name, f"Copied {name}"))
+                    row.add_suffix(cp)
                     b = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
                     b.connect("clicked", lambda _b, key=v[0], name=v[1]: (self.add_suggestion(scope, key, name), show(last[0])))
                     row.add_suffix(b)
