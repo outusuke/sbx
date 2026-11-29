@@ -1257,11 +1257,16 @@ def flathub_names(scope):
     return sorted({scope.lower()} | ({os.path.basename(rec[0]).lower()} if rec else set()))
 
 
+def flathub_words(names):
+    """NAMES and the words in them: google-chrome-stable gives google, chrome and stable."""
+    return set(names) | {w for n in names for w in re.split(r"[-_.]", n) if len(w) >= 3}
+
+
 def flathub_matches(ids, names):
-    """The app IDs whose last part is one of NAMES, each once."""
-    out = []
+    """The app IDs whose last part is one of the words of NAMES, each once."""
+    words, out = flathub_words(names), []
     for i in (s.strip() for s in ids):
-        if FLATHUB_ID_RE.fullmatch(i) and i.rsplit(".", 1)[1].lower() in names and i not in out: out.append(i)
+        if FLATHUB_ID_RE.fullmatch(i) and i.rsplit(".", 1)[1].lower() in words and i not in out: out.append(i)
     return out
 
 
@@ -1357,7 +1362,7 @@ def flathub_outcome(scope, app_id=None):
         if not flathub_matches([app_id], names): raise FlathubError("That is not an app of this program.")
         text, saved = flathub_metadata(app_id)
         command = dict(flathub_section(text, "Application")).get("command", "")
-        if os.path.basename(command.split()[0] if command.split() else "").lower() not in names:
+        if os.path.basename(command.split()[0] if command.split() else "").lower() not in flathub_words(names):
             raise FlathubError(f"{app_id} starts {command or 'no program'}, not {names[0]}, so it is probably a different program.")
         if not saved: flathub_save(app_id, text)
         return {"id": app_id, "entries": flathub_policy(text), "saved": saved}

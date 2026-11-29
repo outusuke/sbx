@@ -5215,6 +5215,18 @@ class Gui(unittest.TestCase):
         with open(f"{G['CONF']}/origins/ff2", "w") as f: f.write("/usr/bin/Firefox\n")
         self.assertEqual(G["flathub_names"]("ff2"), ["ff2", "firefox"])
 
+    def test_a_program_named_with_extra_words_still_finds_its_flathub_app(self):
+        G = self.G
+        ids = ["com.google.Chrome", "org.gnome.Calculator", "com.example.Stable", "org.example.go", "org.example.google_chrome"]
+        self.assertEqual(G["flathub_words"](["google-chrome-stable", "ab"]), {"google-chrome-stable", "ab", "google", "chrome", "stable"})
+        self.assertEqual(G["flathub_matches"](ids, ["google-chrome-stable"]), ["com.google.Chrome", "com.example.Stable"])
+        meta = "[Application]\nname=com.google.Chrome\ncommand=chrome\n[Session Bus Policy]\ncom.google.Chrome.*=own\n"
+        calls, patch = self._flatpak(lists={"--system": "com.google.Chrome\n"}, info={"--system": meta})
+        with patch: got = G["flathub_outcome"]("google-chrome-stable")
+        self.assertEqual((got["id"], got["entries"]), ("com.google.Chrome", [("own", "com.google.Chrome.*")]))
+        calls, patch = self._flatpak(lists={"--system": "com.google.Chrome\n"}, info={"--system": meta.replace("command=chrome", "command=other")})
+        with patch: self.assertIn("probably a different program", G["flathub_outcome"]("google-chrome-stable")["error"])
+
     def test_the_lookup_asks_flatpak_with_fixed_arguments_system_first_then_user(self):
         G = self.G
         calls, patch = self._flatpak(lists={"--user": "org.mozilla.firefox\norg.gnome.Calculator\n"}, info={"--user": self.FIREFOX_META})
