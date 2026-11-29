@@ -63,7 +63,7 @@ GROUPS = [
         ("userns", "Allow the program's own sandbox", "Chromium, Electron and Flatpak programs need this. Off by default for stricter isolation.", False),
         ("mount_api", "Allow nested sandboxes", "For programs that start sandboxes of their own, such as the image loaders of GTK programs. Chrome and Electron don't need it.", False),
         ("folder", "Start in the program's own folder", "For programs that read or create files in the folder they start in. The folder the program file sits in is shared read-write and the program starts there. Put the program in a folder of its own, or a subfolder: your home, Downloads, Desktop, Documents and hidden folders are never shared. On by itself when the folder is named after the program; switch it off here", False),
-        ("single_instance", "Open files in the running copy", "A second launch of the program (for example a browser opened by double-clicking a file) finds the first one through a private temp folder shared by this program's sandboxes only. /tmp stays private.", False),
+        ("single_instance", "Open links and files in the window that's already running", "For Chrome, Chromium-based programs and others that hand a link or file to a copy that's already open: opening one goes to that copy instead of starting a second. Gives it a private temp folder shared by this program's sandboxes only; its temp files stay until you log out.", False),
         ("allow_sensitive", "Allow sharing secret folders", "Lets you share ~/.ssh, ~/.gnupg and similar. Only if you really mean it", False)]),
 ]
 SHARE_NAMES = ("Downloads", "Documents", "Pictures", "Music", "Videos")      # the folders share_dirs may list (all of them by default)

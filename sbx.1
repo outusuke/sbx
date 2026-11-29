@@ -194,9 +194,9 @@ Run a downloaded program with sensible defaults. This is what "Open with" calls;
 .B sbx desktop [\-\-dry\-run] [\-\-name=NAME] [\-\-via=PROGRAM] PATTERN
 Make launchers (\fI.desktop\fR files) start the program through sbx. PATTERN is a launcher's id (firefox, org.mozilla.firefox), a glob over ids (quote it: 'myapp*'), or, when no launcher has that id, the program the launcher starts (google\-chrome\-stable). A launcher in
 .I ~/.local/share/applications
-that sbx did not make is never replaced.
+that sbx did not make is never replaced. For a launcher that takes a file or link it also sets single_instance=1 in the program's settings file (see \fB\-\-single\-instance\fR).
 .B \-\-remove
-undoes that; it takes a pattern too.
+undoes the launcher, not that setting; it takes a pattern too.
 .IP
 .B \-\-name=NAME
 adds that private home and settings name to each Exec, as
@@ -378,7 +378,7 @@ Switch one desktop portal off while portals are on: notifications, links and fil
 The extra portals are on by default because the desktop shows its own prompt and the rules open only that portal's interface (wallpaper can only change the wallpaper); the far\-reaching ones (remote\-desktop, input\-capture, background, launcher) stay off.
 .TP
 .B \-\-single\-instance
-Bind one private folder per program from $XDG_RUNTIME_DIR into every sandbox of it and point TMPDIR there, so a second launch can find the first (Chrome's singleton socket, for opening a file in the running browser). /tmp stays private. Only sandboxes of the same program name share the folder.
+Bind one private folder per program from $XDG_RUNTIME_DIR into every sandbox of it and point TMPDIR there, so a second launch can find the first (Chrome's singleton socket, for opening a file in the running browser). /tmp stays private. Only sandboxes of the same program name share the folder. Files left there stay until you log out. \fBsbx desktop\fR turns this on in the program's settings file for a launcher that takes a file or link (%f, %F, %u or %U), unless the settings already say single_instance one way or the other.
 .TP
 .B \-\-hostname
 The program sees the hostname "sbx", also in /etc/hostname and /etc/hosts.

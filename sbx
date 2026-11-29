@@ -3120,6 +3120,29 @@ def our_launchers(ident, by_program=False):
     return [p for p in sorted(glob.glob(f"{d}/*.desktop")) if ours(p) and ident in (launcher_program(p), launcher_name(p))]
 
 
+FILE_CODE = re.compile(r"(?<!%)%[fFuU]")
+
+
+def main_exec(text):
+    group = ""
+    for line in text.splitlines():
+        if line.startswith("["): group = line
+        elif group == "[Desktop Entry]" and line.startswith("Exec="): return line[5:]
+    return None
+
+
+def set_single_instance(name, dry=False):
+    conf = f"{CONF}/apps/{name}.conf"
+    if load_conf(name)[1]["single_instance"] != "default": return      # the user already chose, either way
+    if dry: print(f"would set single_instance=1 in {tilde(conf)}"); return
+    try:
+        with open(conf, errors="replace") as f: old = f.read()
+    except OSError: old = ""
+    os.makedirs(os.path.dirname(conf), exist_ok=True)
+    with open(conf, "a") as f: f.write(("\n" if old and not old.endswith("\n") else "") + "single_instance=1\n")
+    print(f"set single_instance=1 in {tilde(conf)}, so opening a file or link reaches the running copy. Turn it off there with single_instance=0.")
+
+
 def add_launcher(src, ident, name=None, via=None, dry=False):
     """Write the sbx copy of the system launcher SRC to ~/.local/share/applications. Never replaces a file sbx didn't make.
     With DRY it only prints what it would write. Returns whether it wrote or would write."""
@@ -3130,14 +3153,20 @@ def add_launcher(src, ident, name=None, via=None, dry=False):
     text, notes = rewrite_desktop(launcher_text(src), shutil.which("sbx") or os.path.realpath(sys.argv[0]), ident_of_file if re.fullmatch(APP_ID, ident_of_file) else None, name, via)
     for n in notes: warn(n)
     if text is None: return False
+    value, conf_name = main_exec(text), None
+    if value and not notes and FILE_CODE.search(value):
+        prog = exec_program(value)
+        conf_name = name if name is not None else clean(prog) if prog else None
     if dry:
         print(f"would write {tilde(dest)}")
         for line in text.splitlines():
             if line.startswith("Exec="): print(f"  {line}")
+        if conf_name: set_single_instance(conf_name, True)
         return True
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with open(dest, "w") as f: f.write(text)
     print(f"wrote {tilde(dest)}: the launcher now starts the program through sbx.\nUndo with: sbx desktop --remove {ident}")
+    if conf_name: set_single_instance(conf_name)
     return True
 
 

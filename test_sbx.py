@@ -2627,6 +2627,36 @@ class Units(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()): S["cmd_desktop"](["--via=/usr/bin/myapp", "app"])
         with open(f"{apps}/app.desktop") as f: self.assertIn("Exec=/usr/local/bin/sbx --app-id=app /usr/bin/myapp app", f.read().splitlines())
 
+    def test_desktop_turns_single_instance_on_only_for_launchers_that_take_a_file_or_link(self):
+        S, h = self.S, self.home
+        share = self._launcher_share(("anki.desktop", "[Desktop Entry]\nName=Anki\nExec=anki %f\n"), ("calc.desktop", "[Desktop Entry]\nName=Calc\nExec=calc\n"),
+                                     ("lit.desktop", "[Desktop Entry]\nName=Lit\nExec=lit --pct=%%u\n"), ("envy.desktop", "[Desktop Entry]\nName=Envy\nExec=env A=1 envy %U\n"),
+                                     ("web.desktop", "[Desktop Entry]\nName=Web\nExec=web %U\n"), ("pad.desktop", "[Desktop Entry]\nName=Pad\nExec=pad %F\n"))
+        conf = lambda n: f"{h}/.config/sbx/apps/{n}.conf"
+        def run(*a):
+            with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": share}), mock.patch.object(sys, "argv", ["/usr/local/bin/sbx"]), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                S["cmd_desktop"](list(a))
+            return out.getvalue()
+        out = run("anki")
+        with open(conf("anki")) as f: self.assertEqual(f.read(), "single_instance=1\n")
+        self.assertIn("set single_instance=1 in ~/.config/sbx/apps/anki.conf", out)
+        for n in ("calc", "lit", "envy"): run(n); self.assertFalse(os.path.exists(conf(n)), n)
+        os.makedirs(os.path.dirname(conf("web")), exist_ok=True)
+        with open(conf("web"), "w") as f: f.write("net=0")
+        run("web")
+        with open(conf("web")) as f: self.assertEqual(f.read(), "net=0\nsingle_instance=1\n")
+        with open(conf("pad"), "w") as f: f.write("single_instance=0\n")
+        run("pad")
+        with open(conf("pad")) as f: self.assertEqual(f.read(), "single_instance=0\n", "an explicit choice stays")
+        run("--via=viewer", "anki")
+        with open(conf("viewer")) as f: self.assertEqual(f.read(), "single_instance=1\n")
+        os.unlink(conf("viewer"))
+        run("--name=other", "anki")
+        self.assertTrue(os.path.exists(conf("other")))
+        os.unlink(conf("anki"))
+        self.assertIn("would set single_instance=1 in ~/.config/sbx/apps/anki.conf", run("--dry-run", "anki"))
+        self.assertFalse(os.path.exists(conf("anki")), "a dry run writes nothing")
+
     def test_desktop_dry_run_says_what_it_would_do_and_changes_nothing(self):
         S, h = self.S, self.home
         share = self._launcher_share(("myapp-app.desktop", "[Desktop Entry]\nName=App\nExec=myapp app.dat\n"),
