@@ -91,7 +91,7 @@ LIMIT_ROWS = (("memory", "Memory limit (MB)", "The program can't use more memory
               ("cpu", "CPU limit (% of one core)", "100 is one full core, 400 is four.", 6400, 25),
               ("tasks", "Process limit", "Most processes and threads the program may have at once.", 100000, 50))
 LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%"}
-HINT_LISTS = ("setenv", "own")        # lists a suggestion may add to
+HINT_LISTS = ("setenv", "own", "talk")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
 # The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
 # What the summary line calls the switches that give a program something: key -> words.

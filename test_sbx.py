@@ -5069,7 +5069,7 @@ class Gui(unittest.TestCase):
         G = self.G
         os.makedirs(G["APPS"], exist_ok=True)
         with open(f"{G['APPS']}/app.conf", "w") as f: f.write("net=0\nsetenv=A=1\n")
-        self.assertEqual(G["effective_lists"]("app"), {"setenv": ["A=1"], "own": []})
+        self.assertEqual(G["effective_lists"]("app"), {"setenv": ["A=1"], "own": [], "talk": []})
         self.assertTrue(G["add_item"]("app", "setenv", "ICED_BACKEND=tiny-skia")); G["add_item"]("app", "setenv", "ICED_BACKEND=tiny-skia")   # twice: once
         with open(f"{G['APPS']}/app.conf") as f: self.assertEqual(f.read(), "net=0\nsetenv=A=1\nsetenv=ICED_BACKEND=tiny-skia\n")
         self.assertEqual([w for _k, w, *_ in G["log_hints"](self.run_log(*self.WGPU, code=101), {}, G["effective_lists"]("app"))], ["WGPU_BACKEND=gl"])      # that one is gone, the other stays
@@ -5148,6 +5148,187 @@ class Gui(unittest.TestCase):
         G["Win"].add_suggestion(win, "firefox", "own", "org.mozilla.firefox.*")
         self.assertEqual(G["raw_list"]("firefox", "own"), ["org.mozilla.firefox.*"])
         win.refresh_program_page.assert_called_once_with("firefox")
+
+    FIREFOX_META = ("[Application]\nname=org.mozilla.firefox\ncommand=firefox\n[Session Bus Policy]\norg.mozilla.firefox.*=own\norg.gtk.vfs.*=talk\n"
+                    "org.mpris.MediaPlayer2.firefox.*=own\norg.a11y.Bus=talk\norg.freedesktop.FileManager1=talk\n[System Bus Policy]\norg.freedesktop.NetworkManager=talk\n")
+
+    def _flatpak(self, lists=None, info=None, fail=None):
+        """A stand-in for flatpak_call: LISTS and INFO map an installation flag to the stdout; a missing one fails like a missing remote."""
+        calls = []
+        def fake(args, timeout):
+            calls.append((list(args), timeout))
+            if fail: raise self.G["FlathubError"](fail)
+            table = (lists if args[0] == "remote-ls" else info) or {}
+            flag = args[1]
+            if args[0] == "remote-ls" and "--cached" not in args: table = (lists or {}).get("net", {})
+            return (0, table[flag], "") if flag in table else (1, "", "error: Remote \"flathub\" not found in the installation\n")
+        return calls, mock.patch.dict(self.G, {"flatpak_call": fake})
+
+    def test_flathub_policy_keeps_only_own_and_talk_names_of_the_session_bus(self):
+        G = self.G
+        self.assertEqual(G["flathub_policy"](self.FIREFOX_META), [("own", "org.mozilla.firefox.*"), ("talk", "org.freedesktop.FileManager1")])
+        text = ("[Session Bus Policy]\norg.example.A=talk\norg.example.A=none\norg.example.B=see\norg.example.C=own\norg.example.C=talk\n"
+                "bad name=talk\norg.*=talk\n..x=own\n[Context]\norg.example.D=talk\n[System Bus Policy]\norg.example.E=own\n")
+        self.assertEqual(G["flathub_policy"](text), [("talk", "org.example.C")])
+        self.assertEqual(G["flathub_policy"]("org.example.A=talk\n"), [], "no section, no entries")
+        many = "[Session Bus Policy]\n" + "".join(f"org.example.N{i}=talk\n" for i in range(500))
+        self.assertEqual(len(G["flathub_policy"](many)), G["FLATHUB_ENTRIES"])
+        self.assertEqual(G["flathub_policy"]("[Session Bus Policy]\n" + "org.example." + "a" * 300 + "=talk\n"), [])
+
+    def test_flathub_policy_drops_what_sbx_covers_with_a_switch_and_what_would_weaken_the_sandbox(self):
+        G = self.G
+        names = ("org.mpris.MediaPlayer2.x.*", "org.a11y.Bus", "org.freedesktop.portal.Desktop", "org.freedesktop.portal.*", "org.freedesktop.Notifications")
+        for n in names: self.assertEqual(G["flathub_policy"](f"[Session Bus Policy]\n{n}=talk\n{n}=own\n"), [], n)
+        for n in ("org.freedesktop.Flatpak", "org.freedesktop.Flatpak.*", "org.freedesktop.secrets", "org.gnome.Shell", "org.kde.JobViewServer", "org.freedesktop.impl.portal.PermissionStore"):
+            self.assertEqual(G["flathub_policy"](f"[Session Bus Policy]\n{n}=talk\n"), [], n)
+        self.assertEqual(G["flathub_policy"]("[Session Bus Policy]\norg.freedesktop.FlatpakX=talk\n"), [("talk", "org.freedesktop.FlatpakX")], "a prefix of a longer word is not the name")
+        self.assertEqual(G["flathub_policy"]("[Session Bus Policy]\norg.gtk.vfs.*=talk\norg.gtk.vfs.*=own\n"), [("own", "org.gtk.vfs.*")], "a wildcard is offered as own only")
+        for key, name in G["flathub_policy"](self.FIREFOX_META): self.assertIsNone(G["talk_problem"](name))
+
+    def test_flathub_rows_warn_on_talk_and_skip_what_is_set_or_hand_written(self):
+        G = self.G
+        entries = G["flathub_policy"](self.FIREFOX_META)
+        rows = G["flathub_rows"]("anki", entries)
+        self.assertEqual([(k, n) for k, n, *_ in rows], [("own", "org.mozilla.firefox.*"), ("talk", "org.freedesktop.FileManager1")])
+        self.assertIn("full access", rows[1][3]); self.assertNotIn("full access", rows[0][3])
+        self.assertEqual([(k, n) for k, n, *_ in G["flathub_rows"]("firefox", entries)], [("talk", "org.freedesktop.FileManager1")], "the hand-written table wins")
+        G["add_item"]("anki", "talk", "org.freedesktop.FileManager1")
+        self.assertEqual([k for k, *_ in G["flathub_rows"]("anki", entries)], ["own"])
+        G["add_item"]("anki", "own", "org.mozilla.firefox.*")
+        self.assertEqual(G["flathub_rows"]("anki", entries), [])
+        G["remove_item"]("anki", "talk", "org.freedesktop.FileManager1")
+        G["add_item"]("anki", "own", "org.freedesktop.FileManager1")
+        self.assertEqual(G["flathub_rows"]("anki", entries), [], "owning a name includes talking to it")
+
+    def test_a_talk_entry_that_is_set_in_the_defaults_is_no_longer_suggested(self):
+        G = self.G
+        self.assertIn("talk", G["HINT_LISTS"])
+        G["add_item"](None, "talk", "org.freedesktop.FileManager1")
+        self.assertEqual(G["effective_lists"]("anki")["talk"], ["org.freedesktop.FileManager1"])
+        self.assertEqual(G["flathub_rows"]("anki", [("talk", "org.freedesktop.FileManager1")]), [])
+
+    def test_flathub_ids_are_matched_on_the_last_part_of_the_name(self):
+        G = self.G
+        ids = ["Application", "org.mozilla.firefox", "org.mozilla.Firefox", "org.mozilla.firefox_beta", "io.github.x.firefox", "org.mozilla.firefox", "-firefox", "a b.firefox", "firefox", "../firefox"]
+        self.assertEqual(G["flathub_matches"](ids, ["firefox"]), ["org.mozilla.firefox", "org.mozilla.Firefox", "io.github.x.firefox"])
+        os.makedirs(f"{G['CONF']}/origins", exist_ok=True)
+        with open(f"{G['CONF']}/origins/ff2", "w") as f: f.write("/usr/bin/Firefox\n")
+        self.assertEqual(G["flathub_names"]("ff2"), ["ff2", "firefox"])
+
+    def test_the_lookup_asks_flatpak_with_fixed_arguments_system_first_then_user(self):
+        G = self.G
+        calls, patch = self._flatpak(lists={"--user": "org.mozilla.firefox\norg.gnome.Calculator\n"}, info={"--user": self.FIREFOX_META})
+        with patch: got = G["flathub_outcome"]("firefox")
+        self.assertEqual(got["entries"], [("own", "org.mozilla.firefox.*"), ("talk", "org.freedesktop.FileManager1")])
+        self.assertEqual(got["id"], "org.mozilla.firefox"); self.assertFalse(got["saved"])
+        self.assertEqual([c[0] for c in calls], [
+            ["remote-ls", "--system", "--cached", "--app", "--columns=application", "flathub"],
+            ["remote-ls", "--user", "--cached", "--app", "--columns=application", "flathub"],
+            ["remote-info", "--system", "--show-metadata", "flathub", "org.mozilla.firefox"],
+            ["remote-info", "--user", "--show-metadata", "flathub", "org.mozilla.firefox"]])
+        self.assertTrue(all(t > 0 for _, t in calls))
+
+    def test_flatpak_is_run_without_a_shell_with_a_timeout_and_no_stdin(self):
+        G = self.G
+        run = mock.Mock(return_value=types.SimpleNamespace(returncode=0, stdout="x", stderr=""))
+        with mock.patch.object(G["subprocess"], "run", run):
+            self.assertEqual(G["flatpak_call"](["remote-ls", "--user"], 30), (0, "x", ""))
+        argv = run.call_args[0][0]; kw = run.call_args[1]
+        self.assertEqual(argv, ["flatpak", "remote-ls", "--user"])
+        self.assertEqual(kw["timeout"], 30); self.assertEqual(kw["stdin"], G["subprocess"].DEVNULL); self.assertFalse(kw.get("shell"))
+        for exc, text in ((FileNotFoundError(), "not installed"), (subprocess.TimeoutExpired("flatpak", 30), "did not answer")):
+            with mock.patch.object(G["subprocess"], "run", side_effect=exc):
+                with self.assertRaisesRegex(G["FlathubError"], text): G["flatpak_call"]([], 1)
+
+    def test_the_lookup_uses_the_network_list_only_when_nothing_is_cached(self):
+        G = self.G
+        calls, patch = self._flatpak(lists={"net": {"--system": "org.mozilla.firefox\n"}}, info={"--system": self.FIREFOX_META})
+        with patch: got = G["flathub_outcome"]("firefox")
+        self.assertEqual(got["id"], "org.mozilla.firefox")
+        self.assertEqual([("--cached" in c[0]) for c in calls if c[0][0] == "remote-ls"], [True, True, False, False])
+        self.assertIn(["remote-ls", "--system", "--app", "--columns=application", "flathub"], [c[0] for c in calls])
+
+    def test_several_matching_apps_are_left_for_the_person_to_pick(self):
+        G = self.G
+        calls, patch = self._flatpak(lists={"--system": "org.mozilla.firefox\norg.example.Firefox\n", "--user": "org.example.Firefox\n"},
+                                     info={"--system": self.FIREFOX_META})
+        with patch:
+            self.assertEqual(G["flathub_outcome"]("firefox"), {"choose": ["org.mozilla.firefox", "org.example.Firefox"]})
+            self.assertFalse([c for c in calls if c[0][0] == "remote-info"], "nothing is fetched before the pick")
+            self.assertEqual(G["flathub_outcome"]("firefox", "org.mozilla.firefox")["id"], "org.mozilla.firefox")
+            self.assertIn("not an app of this program", G["flathub_outcome"]("firefox", "org.mozilla.Evil1")["error"])
+            self.assertIn("not an app of this program", G["flathub_outcome"]("firefox", "--user")["error"])
+
+    def test_a_flathub_app_that_starts_another_program_is_refused(self):
+        G = self.G
+        other = self.FIREFOX_META.replace("command=firefox", "command=/app/bin/chromium --flag")
+        for meta in (other, self.FIREFOX_META.replace("command=firefox\n", "")):
+            calls, patch = self._flatpak(lists={"--system": "org.example.firefox\n"}, info={"--system": meta})
+            with patch: got = G["flathub_outcome"]("firefox")
+            self.assertIn("probably a different program", got["error"]); self.assertNotIn("entries", got)
+            self.assertFalse(os.path.exists(f"{G['flathub_cache_dir']()}/org.example.firefox"), "a wrong match is not kept")
+        calls, patch = self._flatpak(lists={"--system": "org.example.firefox\n"}, info={"--system": self.FIREFOX_META.replace("command=firefox", "command=/app/bin/firefox -x")})
+        with patch: self.assertEqual(G["flathub_outcome"]("firefox")["id"], "org.example.firefox")
+
+    def test_the_metadata_is_kept_and_used_when_flathub_cannot_be_reached(self):
+        G = self.G
+        calls, patch = self._flatpak(lists={"--system": "org.mozilla.firefox\n"}, info={"--system": self.FIREFOX_META})
+        with patch: G["flathub_outcome"]("firefox")
+        with open(f"{G['flathub_cache_dir']()}/org.mozilla.firefox") as f: self.assertEqual(f.read(), self.FIREFOX_META)
+        self.assertTrue(G["flathub_cache_dir"]().startswith(f"{self.tmp}/.cache/sbx/flathub"))
+        for down in ({"fail": "Flatpak is not installed, so Flathub can't be asked."}, {"lists": {"--system": "org.mozilla.firefox\n"}}):
+            calls, patch = self._flatpak(**down)
+            with patch: got = G["flathub_outcome"]("firefox")
+            self.assertEqual((got["id"], got["saved"]), ("org.mozilla.firefox", True), down)
+            self.assertEqual(got["entries"], [("own", "org.mozilla.firefox.*"), ("talk", "org.freedesktop.FileManager1")])
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": f"{self.tmp}/xdg"}): self.assertEqual(G["flathub_cache_dir"](), f"{self.tmp}/xdg/sbx/flathub")
+
+    def test_a_missing_flatpak_or_network_says_so_when_there_is_no_saved_copy(self):
+        G = self.G
+        calls, patch = self._flatpak(fail="Flatpak is not installed, so Flathub can't be asked.")
+        with patch: self.assertEqual(G["flathub_outcome"]("firefox"), {"error": "Flatpak is not installed, so Flathub can't be asked."})
+        calls, patch = self._flatpak()
+        with patch: self.assertIn("Couldn't read the list of Flathub apps", G["flathub_outcome"]("firefox")["error"])
+        calls, patch = self._flatpak(lists={"--user": "org.gnome.Calculator\n"})
+        with patch: self.assertEqual(G["flathub_outcome"]("firefox"), {"error": "No app called firefox was found on Flathub."})
+        calls, patch = self._flatpak(lists={"--user": "org.mozilla.firefox\n"})
+        with patch: self.assertIn("Couldn't get the permissions from Flathub", G["flathub_outcome"]("firefox")["error"])
+        self.assertEqual(G["flatpak_message"]("\nerror: Unable to load summary\n\n"), "Unable to load summary")
+
+    def test_a_saved_copy_is_found_by_name_when_flatpak_lists_nothing(self):
+        G = self.G
+        os.makedirs(G["flathub_cache_dir"](), exist_ok=True)
+        for n, t in (("org.mozilla.firefox", self.FIREFOX_META), ("org.mozilla.firefox.tmp", "x"), ("org.gnome.Calculator", "x")):
+            with open(f"{G['flathub_cache_dir']()}/{n}", "w") as f: f.write(t)
+        calls, patch = self._flatpak(fail="Flatpak is not installed, so Flathub can't be asked.")
+        with patch: got = G["flathub_outcome"]("firefox")
+        self.assertEqual((got["id"], got["saved"]), ("org.mozilla.firefox", True))
+
+    def test_the_flathub_group_is_for_a_program_and_asks_nothing_until_the_button_is_pressed(self):
+        G = self.G; win = mock.MagicMock(); asked = mock.Mock()
+        with mock.patch.dict(G, {"flatpak_call": asked, "flathub_outcome": asked}):
+            self.assertIsNone(G["Win"].flathub_group(win, None))
+            self.assertIsNotNone(G["Win"].flathub_group(win, "firefox"))
+        asked.assert_not_called()
+
+    def test_the_flathub_rows_show_what_there_is_or_why_there_is_nothing(self):
+        G = self.G
+        view = G["flathub_view"]
+        got = view("anki", {"id": "org.mozilla.firefox", "saved": False, "entries": G["flathub_policy"](self.FIREFOX_META)})
+        self.assertEqual([r[0] for r in got], ["note", "add", "add"]); self.assertIn("org.mozilla.firefox", got[0][1]); self.assertIn("native build", got[0][2])
+        self.assertEqual([r[1:3] for r in got[1:]], [("own", "org.mozilla.firefox.*"), ("talk", "org.freedesktop.FileManager1")])
+        self.assertIn("saved copy", view("anki", {"id": "org.mozilla.firefox", "saved": True, "entries": [("own", "org.a.b.*")]})[0][1])
+        none = view("anki", {"id": "org.mozilla.firefox", "saved": False, "entries": []})
+        self.assertEqual([r[:2] for r in none], [("note", "Nothing to add")])
+        self.assertEqual(view("anki", {"error": "No network"}), [("note", "Couldn't look it up", "No network")])
+        self.assertEqual([r[0] for r in view("anki", {"choose": ["a.b.c", "d.e.c"]})], ["note", "pick", "pick"])
+
+    def test_pressing_add_on_a_flathub_row_saves_that_list_entry(self):
+        G = self.G
+        win = types.SimpleNamespace(refresh_program_page=mock.Mock(), toasts=mock.Mock())
+        G["Win"].add_suggestion(win, "anki", "talk", "org.freedesktop.FileManager1")
+        G["Win"].add_suggestion(win, "anki", "own", "org.mozilla.firefox.*")
+        self.assertEqual(G["raw_list"]("anki", "talk"), ["org.freedesktop.FileManager1"]); self.assertEqual(G["raw_list"]("anki", "own"), ["org.mozilla.firefox.*"])
 
 
     def test_environment_variables_can_be_added_replaced_and_removed_from_the_window(self):

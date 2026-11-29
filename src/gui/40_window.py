@@ -182,6 +182,8 @@ class Win(Adw.ApplicationWindow):
         hg.add(hl)
         page.add(hg)                                      # the checks, then what to change, then the log it is based on
         page.add(sg)
+        fg = self.flathub_group(scope)
+        if fg: page.add(fg)
         page.add(lg)
         buf = tv.get_buffer()
         tags = {k: buf.create_tag(k) for k in LOG_COLORS}
@@ -1114,6 +1116,49 @@ class Win(Adw.ApplicationWindow):
         except OSError as e: return self.toasts.add_toast(Adw.Toast(title=f"Could not save: {e.strerror or e}"))
         self.refresh_program_page(scope)
         self.toasts.add_toast(Adw.Toast(title="Saved. It applies the next time the program starts."))
+
+    def flathub_group(self, scope):
+        if scope is None: return None
+        g = Adw.PreferencesGroup()
+        exp = Adw.ExpanderRow(title="Flathub permissions", subtitle="D-Bus names the Flatpak build of this program asks for. Contacts Flathub when you press Look up.", use_markup=False)
+        g.add(exp)
+        ask = Adw.ActionRow(title="Look up on Flathub", subtitle="Only names sbx can allow are listed; a native build may use different ones.", use_markup=False)
+        btn = Gtk.Button(label="Look up", valign=Gtk.Align.CENTER)
+        ask.add_suffix(btn)
+        exp.add_row(ask)
+        rows, last = [], [None]
+
+        def show(result):
+            last[0] = result
+            for r in rows: exp.remove(r)
+            rows.clear()
+            btn.set_sensitive(True)
+            for kind, *v in flathub_view(scope, result):
+                if kind == "note": row = Adw.ActionRow(title=v[0], subtitle=v[1], use_markup=False)
+                elif kind == "pick":
+                    row = Adw.ActionRow(title=v[0], subtitle=v[1], use_markup=False)
+                    b = Gtk.Button(label="Use", valign=Gtk.Align.CENTER)
+                    b.connect("clicked", lambda _b, i=v[0]: go(i))
+                    row.add_suffix(b)
+                else:
+                    row = Adw.ActionRow(title=v[2], subtitle=v[3], use_markup=False)
+                    b = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
+                    b.connect("clicked", lambda _b, key=v[0], name=v[1]: (self.add_suggestion(scope, key, name), show(last[0])))
+                    row.add_suffix(b)
+                exp.add_row(row); rows.append(row)
+
+        def go(app_id=None):
+            btn.set_sensitive(False)
+
+            def work():
+                result = flathub_outcome(scope, app_id)
+                def done():
+                    show(result)
+                    return False
+                GLib.idle_add(done)
+            threading.Thread(target=work, daemon=True).start()
+        btn.connect("clicked", lambda *_: go())
+        return g
 
     def talk_group(self, scope, on_change=None):
         g = Adw.PreferencesGroup(title="D-Bus services",
