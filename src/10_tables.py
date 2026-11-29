@@ -16,6 +16,7 @@ EXTRA_SYSCALLS = {
     "open_tree": (428, 428, 428), "move_mount": (429, 429, 429), "fsopen": (430, 430, 430), "fsconfig": (431, 431, 431), "fsmount": (432, 432, 432),
     "fspick": (433, 433, 433), "mount_setattr": (442, 442, 442)}
 IO_URING = ("io_uring_setup", "io_uring_enter", "io_uring_register")
+MOUNT_API = ("open_tree", "move_mount", "fsopen", "fsconfig", "fsmount", "fspick", "mount_setattr")      # nested bubblewrap mounts with these
 ARCHES = {"x86_64": (0xC000003E, 0), "aarch64": (0xC00000B7, 1)}        # machine: (audit arch, column in the tables above)
 # socket() only for unix, inet, inet6 and netlink; any other family (AF_ALG, AF_VSOCK, AF_PACKET...) gets EPERM.
 SOCKET_NR = {"x86_64": 41, "aarch64": 198}
@@ -59,7 +60,7 @@ TRAY_IDS = range(1, 4)
 A11Y_ENV = {"QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1", "GNOME_ACCESSIBILITY": "1"}
 # Settings (key=value files) and their defaults. Lists: LISTS. Text values: LIMITS (a pattern each value must match).
 SCALARS = {"net": True, "net_private": False, "private": False, "wayland": True, "wayland_strict": False, "x11": False, "gpu": True,
-           "sound": True, "gpu_render_only": False, "portals": True, "hostname": False, "privacy": False, "userns": False, "allow_32bit": False, "theme": True, "camera": False,
+           "sound": True, "gpu_render_only": False, "portals": True, "hostname": False, "privacy": False, "userns": False, "mount_api": False, "allow_32bit": False, "theme": True, "camera": False,
            "alsa": False, "input": False, "kvm": False, "ntsync": False, "rocm": False, "printing": False, "ssh_agent": False, "allow_sensitive": False,
            "compat": False, "tray": False, "mpris": False, "a11y": False, "gnome_shell": False, "gnome_shell_manage": False, "kde": False, "folder": False, "single_instance": False, "bluetooth": False, "battery": False, "avahi": False, **{k: False for k in PORTAL_EXTRA}}
 # Your real folders that get a per-program subfolder (<folder>/sbx/NAME) mounted over the same folder in the private home: name -> XDG key.

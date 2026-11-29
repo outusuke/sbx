@@ -916,6 +916,32 @@ class Units(unittest.TestCase):
         self.assertFalse(S["private_net"]({"net": False, "net_private": True}))
         self.assertFalse(S["private_net"]({"net": True, "net_private": False}))
 
+    def test_mount_api_is_a_switch_a_flag_and_names_only_the_new_mount_calls(self):
+        S = self.S
+        self.assertIs(S["SCALARS"]["mount_api"], False)
+        self.assertEqual(S["parse_options"](["--mount-api", "x"])[0], {"mount_api": True})
+        sc, _, _ = S["parse_conf"](self.write("m.conf", "mount_api=1\n"))
+        self.assertEqual(sc, {"mount_api": True})
+        self.assertIn("mount_api", S["schema"]()["switches"])
+        self.assertEqual(set(S["MOUNT_API"]), {"open_tree", "move_mount", "fsopen", "fsconfig", "fsmount", "fspick", "mount_setattr"})
+        self.assertTrue(all(S["syscall_ok"](n) for n in S["MOUNT_API"]))
+
+    def test_mount_api_unblocks_the_mount_calls_and_warns_without_userns(self):
+        S = self.S
+        os.makedirs(f"{self.tmp}/run6")
+        S["runtime_dir"] = lambda: f"{self.tmp}/run6"
+        S["bwrap_has"] = lambda *a: True
+        real, seen = S["seccomp_file"], []
+        S["seccomp_file"] = lambda allow=(), compat32=False: (seen.append(list(allow)), real(allow, compat32))[1]
+        for o in ({}, {"mount_api": True, "userns": True}, {"mount_api": True}):
+            with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}):
+                _, _, st = S["build"]("/bin/true", [], True, {"portals": False, **o})
+            self.addCleanup(lambda st=st: [f.close() for f in st["keep"]])
+            S["teardown"](st)
+        self.assertEqual(seen[0], [])
+        self.assertEqual(set(seen[1]), set(S["MOUNT_API"]))
+        self.assertEqual(len(self.warned), 1); self.assertIn("mount_api needs userns=1", self.warned[0])
+
     def test_net_private_files_are_private_files_not_descriptors_and_are_removed_after(self):
         S = self.S
         os.makedirs(f"{self.tmp}/run4")
@@ -5011,6 +5037,24 @@ class Gui(unittest.TestCase):
         self.assertEqual(G["log_hints"](self.run_log("thread 'main' panicked at x.rs:1:1:", "index out of bounds", code=101), {}, {}), [])
         both = G["log_hints"](self.run_log(*self.NOTFOUND, *self.WGPU, code=101), {}, {})                # both can show, each once
         self.assertEqual(sorted(str(k) for k, *_ in both), ["folder", "setenv", "setenv"])
+
+    def test_nested_sandboxes_stay_hidden_until_userns_is_on_and_are_suggested_after_a_failed_mount(self):
+        G = self.G
+        self.assertIn("mount_api", G["SWITCHES"]); self.assertIn("mount_api", G["SHORT"]); self.assertIn("mount_api", self.S["SCALARS"])
+        self.assertEqual(G["needs"]("mount_api"), ("userns",))
+        on = {"userns": False, "mount_api": False}
+        G["is_on"] = lambda scope, key: on[key]
+        self.assertTrue(G["nested_hidden"](None))
+        on["userns"] = True
+        self.assertFalse(G["nested_hidden"](None))
+        on.update(userns=False, mount_api=True)
+        self.assertFalse(G["nested_hidden"](None), "an on switch stays visible so it can be turned off")
+        mount = self.run_log("bwrap: Can't bind mount /usr on /usr: mount_setattr() failed at \"/newroot/usr\": Operation not permitted")
+        self.assertEqual(self.hint_keys(mount, userns=True, mount_api=False), [("mount_api", True)])
+        self.assertEqual(self.hint_keys(mount, userns=True, mount_api=True), [])
+        self.assertEqual(self.hint_keys(mount, userns=False, mount_api=False), [], "userns comes first")
+        ns = self.run_log("bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)")
+        self.assertEqual(self.hint_keys(ns, userns=False, mount_api=False), [("userns", True)])
 
     def test_the_32bit_warning_from_sbx_suggests_the_toggle(self):
         lines = self.run_log("WARNING " + self.S["HINT_32BIT"], code=139)

@@ -43,6 +43,7 @@ def build(prog, args, live=False, o=None):
     rw = [p for p in [share_path(x, False, ok) for x in cfg["whitelist"]] + [share_path(x, True, ok) for x in o.get("whitelist", [])] if p]
     ro = [p for p in [share_path(x, False, ok) for x in cfg["read_only"]] + [share_path(x, True, ok) for x in o.get("read_only", [])] if p]
     allow = [n for n in cfg["allow_syscall"] if syscall_ok(n)]
+    if cfg["mount_api"]: allow += MOUNT_API
     if live and cfg["hostname"] and not bwrap_has("--hostname"):
         die("hostname=1 needs bubblewrap with --hostname (0.7 or newer), so the computer name can't be hidden here. Update bubblewrap, or turn hostname off.")
     if live and not cfg["userns"] and not bwrap_has("--disable-userns"):
@@ -50,6 +51,8 @@ def build(prog, args, live=False, o=None):
     priv = private_net(cfg)
     if live and cfg["net_private"] and not cfg["net"]:
         warn("net_private does nothing while net=0: the program has no network at all")
+    if live and cfg["mount_api"] and not cfg["userns"]:
+        warn("mount_api needs userns=1: without user namespaces the program can't start a sandbox of its own")
     if live and priv and not shutil.which("pasta"): die("net_private=1 needs pasta: " + install_hint("passt") + ". Or turn net_private off.")
     if live and priv and pasta_problem(): die(f"net_private=1: {pasta_problem()}. Or turn net_private off.")
     shares = order_shares(rw, ro, cwd, program_share(real) if real.startswith(HOME + "/") else None)

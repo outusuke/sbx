@@ -394,6 +394,7 @@ class Win(Adw.ApplicationWindow):
                 for r, key in members:
                     hit = all(w in f"{r.get_title()} {r.get_subtitle() or ''} {key}".lower() for w in words)
                     hit = hit and not (key == "portal_clipboard" and clipboard_hidden(scope))
+                    hit = hit and not (key == "mount_api" and nested_hidden(scope))
                     r.set_visible(hit); shown += hit
                     if key in holder and hit and words: holder[key].set_expanded(True)      # a match inside a collapsed row opens it
                 g.set_visible(shown > 0)
@@ -668,6 +669,7 @@ class Win(Adw.ApplicationWindow):
             undo.set_visible(own)                                           # on the defaults page it goes back to the built-in value
             undo.set_tooltip_text("Back to the " + ("default" if scope is not None else "built-in setting") + ": " + ("on" if inherited(dsc) else "off"))
             if key == "portal_clipboard": row.set_visible(not clipboard_hidden(scope))
+            if key == "mount_api": row.set_visible(not nested_hidden(scope))
             why = blocked()
             can_undo = own
             if why:                         # greying the row greys its undo button too, so a row holding an override stays usable

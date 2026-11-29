@@ -61,6 +61,7 @@ GROUPS = [
         ("privacy", "Hide your real name", "The program sees a minimal /etc/passwd: your username, root and nobody", False),
         ("allow_32bit", "Allow 32-bit programs", "Only for programs that are 32-bit. Weakens the network-socket filter for them, so leave it off unless a program needs it.", False),
         ("userns", "Allow the program's own sandbox", "Chromium, Electron and Flatpak programs need this. Off by default for stricter isolation.", False),
+        ("mount_api", "Allow nested sandboxes", "For programs that start sandboxes of their own, such as the image loaders of GTK programs. Chrome and Electron don't need it.", False),
         ("folder", "Start in the program's own folder", "For programs that read or create files in the folder they start in. The folder the program file sits in is shared read-write and the program starts there. Put the program in a folder of its own, or a subfolder: your home, Downloads, Desktop, Documents and hidden folders are never shared. On by itself when the folder is named after the program; switch it off here", False),
         ("single_instance", "Open files in the running copy", "A second launch of the program (for example a browser opened by double-clicking a file) finds the first one through a private temp folder shared by this program's sandboxes only. /tmp stays private.", False),
         ("allow_sensitive", "Allow sharing secret folders", "Lets you share ~/.ssh, ~/.gnupg and similar. Only if you really mean it", False)]),
@@ -73,7 +74,7 @@ GROUP_INFO = {"What can this program use?": "Changes apply the next time the pro
 ADVANCED = ("portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
 SWITCHES = {k: (t, s, d) for _, rows in GROUPS for k, t, s, d in rows}
 SHORT = {"net": "network", "net_private": "this computer private", "wayland": "Wayland", "wayland_strict": "strict Wayland", "x11": "X11", "gpu": "graphics", "gpu_render_only": "render-only graphics",
-         "sound": "sound", "portals": "portals", "private": "private home", "hostname": "hostname", "privacy": "real name hidden", "userns": "user namespaces", "allow_32bit": "32-bit programs",
+         "sound": "sound", "portals": "portals", "private": "private home", "hostname": "hostname", "privacy": "real name hidden", "userns": "user namespaces", "mount_api": "nested sandboxes", "allow_32bit": "32-bit programs",
          "theme": "theme", "camera": "camera", "alsa": "ALSA", "input": "input devices", "kvm": "KVM", "ntsync": "NTSYNC", "rocm": "ROCm", "bluetooth": "Bluetooth", "battery": "battery state", "avahi": "network discovery",
          "printing": "printing", "ssh_agent": "SSH agent", "allow_sensitive": "secret folders", "compat": "compat variables",
          "portal_notification": "notifications", "portal_openuri": "open links", "portal_print": "print dialog", "portal_trash": "trash",
@@ -98,15 +99,18 @@ CAN = (("gpu", "graphics"), ("sound", "sound"), ("camera", "camera"), ("input", 
        ("x11", "X11"), ("portals", "desktop portals"), ("tray", "tray icon"), ("mpris", "media keys"), ("a11y", "screen reader"), ("gnome_shell", "GNOME Shell extensions"), ("kde", "KDE Plasma integration"), ("kvm", "virtual machines"), ("ntsync", "Wine sync"), ("rocm", "AMD compute"), ("bluetooth", "Bluetooth"), ("battery", "battery state"), ("avahi", "network discovery"), ("ssh_agent", "your SSH agent"))
 DESKTOP_NAMES = {"GNOME": "GNOME Shell", "KDE": "KDE Plasma"}      # desktop -> the title of its expander; a new desktop is one line here and one in DESKTOP_ONLY
 DESKTOP_ONLY = {"gnome_shell": "GNOME", "gnome_shell_manage": "GNOME", "kde": "KDE"}      # switch -> the desktop it is for; hidden on the other one (see desktop_hidden())
-NEEDS = {"gnome_shell_manage": ("gnome_shell",), "net_private": ("net",), "gpu_render_only": ("gpu", "rocm"), "wayland_strict": ("wayland",)}      # key -> switches of which one must be on for it to do anything (portal_* need portals, see needs())
+NEEDS = {"gnome_shell_manage": ("gnome_shell",), "net_private": ("net",), "gpu_render_only": ("gpu", "rocm"), "wayland_strict": ("wayland",), "mount_api": ("userns",)}      # key -> switches of which one must be on for it to do anything (portal_* need portals, see needs())
 # Troubleshooting hints: a pattern in a failed run's log -> the one setting that usually fixes it. Each entry is
 # (pattern, setting, wanted value, title, why, only while these hold). A hint is shown only if the setting is not already as wanted.
 # SETTING is a switch (WANTED True/False), a list key such as "setenv" (WANTED "NAME=value", added by the button), or None for
 # advice with no button (WANTED None: something sbx cannot save as a setting). Nothing is ever changed without a click.
 LOG_HINTS = [
-    (r"no usable sandbox|suid sandbox|setuid sandbox|failed to move to a new (user )?namespace|clone.{0,40}operation not permitted",
+    (r"no usable sandbox|suid sandbox|setuid sandbox|failed to move to a new (user )?namespace|clone.{0,40}operation not permitted|creating new namespace failed",
      "userns", True, "Allow the program's own sandbox",
      "The program tried to create its own sandbox and could not. Chromium, Electron and Flatpak programs need this.", {}),
+    (r"mount_setattr\(\) failed|can't bind mount",
+     "mount_api", True, "Allow nested sandboxes",
+     "A sandbox the program started could not mount its folders. This lets it use the new mount system calls, which sbx blocks otherwise.", {"userns": True}),
     (r"libegl warning|mesa: error|/dev/dri|failed to create (an )?(egl|gl)|no (suitable|available|compatible) (gpu|vulkan|adapter)",
      "gpu", True, "Turn on the graphics card", "The program could not find a graphics device.", {}),
     (r"libegl warning|mesa: error|/dev/dri|failed to create (an )?(egl|gl)|no (suitable|available|compatible) (gpu|vulkan|adapter)",

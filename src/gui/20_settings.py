@@ -265,6 +265,11 @@ def needs(key):
     return ("portals",) if key.startswith("portal_") else NEEDS.get(key, ())
 
 
+def nested_hidden(scope):
+    """Hidden until userns is on; a stored mount_api=1 stays visible so it can be turned off."""
+    return not (is_on(scope, "userns") or is_on(scope, "mount_api"))
+
+
 def desktop_hidden(scope, key, desktop=None):
     """True if KEY is for another desktop than the one running (XDG_CURRENT_DESKTOP, e.g. "KDE" or "ubuntu:GNOME") and is not on for SCOPE.
     Nothing is hidden when the desktop is not GNOME or KDE or is not known, and a switch that is on always stays visible, so it can be turned off."""
