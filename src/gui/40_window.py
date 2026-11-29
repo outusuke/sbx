@@ -894,7 +894,7 @@ class Win(Adw.ApplicationWindow):
         for ident in ids:
             r = self.run_desktop(desktop_args(scope, ident, runner))
             if r is None: return
-            notes = [x.strip().removeprefix("sbx: ") for x in r.stderr.splitlines() if x.strip()]
+            notes = [re.sub("^sbx: ", "", x.strip()) for x in r.stderr.splitlines() if x.strip()]
             if r.returncode == 0: added += 1
             else: notes = notes or [(r.stdout.strip()[-300:] or f"Exit code {r.returncode}")]
             problems += [f"{ident}: {n}" for n in notes]
