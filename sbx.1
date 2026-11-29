@@ -417,6 +417,11 @@ Let the program call this session\-bus name, for example org.freedesktop.FileMan
 service. A wildcard needs three parts before the .*, like org.example.App.*; org.* and org.freedesktop.* are refused.
 Needs xdg\-dbus\-proxy.
 .TP
+.BI \-\-own= NAME
+Let the program own this session\-bus name, for example org.mozilla.firefox.*. Owning includes talking to it, so a second copy
+of the program can reach the first one (Firefox opens a new window that way). The same name rules as \-\-talk apply.
+Needs xdg\-dbus\-proxy.
+.TP
 .BR \-\-bluetooth ", " \-\-battery ", " \-\-avahi
 Let the program use org.bluez (Bluetooth), org.freedesktop.UPower (battery and power state) or org.freedesktop.Avahi
 (network service discovery, Cast) on the system bus, through xdg\-dbus\-proxy. Each opens that one name and nothing else.
@@ -512,7 +517,7 @@ removes only the private home.
 args is a line of command\-line arguments, split like a shell would (quotes work), that sbx puts after the program name and before
 any arguments given at start. For example args=\-\-profile work. An unclosed quote is reported and the line ignored.
 .PP
-Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk. Limits: memory, tasks,
+Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks,
 cpu (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
 .PP
 .B sbx show

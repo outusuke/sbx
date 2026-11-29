@@ -125,6 +125,10 @@ def talk_rules(cfg):
     return [f"--talk={n}" for n in cfg["talk"] if talk_ok(n)]
 
 
+def own_rules(cfg):
+    return [f"--own={n}" for n in cfg["own"] if talk_ok(n)]      # owning a name includes talking to it
+
+
 # Every switch that opens the session-bus proxy, with the function that gives its rules. A new integration is one line here: bus_rules() and the
 # check that starts the proxy (70_build.py) both read this list, so the switch can't be added without the proxy starting for it.
 BUS_INTEGRATIONS = (("tray", lambda cfg: tray_rules()), ("mpris", lambda cfg: mpris_rules()), ("gnome_shell", gnome_shell_rules), ("kde", kde_rules))
@@ -136,6 +140,7 @@ def bus_rules(cfg=None):
     for key, fn in BUS_INTEGRATIONS:
         if cfg and cfg.get(key): rules = rules + fn(cfg)
     if cfg and cfg.get("talk"): rules = rules + talk_rules(cfg)      # a list, not a switch, so it is not in BUS_INTEGRATIONS
+    if cfg and cfg.get("own"): rules = rules + own_rules(cfg)
     return rules
 
 

@@ -263,6 +263,14 @@ def origin_source(name):
             "moved_exists": bool(moved and os.path.isfile(moved))}
 
 
+def program_suggestions(scope):
+    """[(list key, value, title, why)] for the program in SCOPE, left out once its settings have the value."""
+    rec = read_origin(scope)
+    have = effective_lists(scope)
+    return [(k, v, t, w) for n in sorted({scope, os.path.basename(rec[0]) if rec else scope}) for k, v, t, w in PROGRAM_SUGGESTIONS.get(n, [])
+            if v not in have.get(k, [])]
+
+
 def source_parts(s):
     """The pieces of a source line, as shown in a list row: 'System · /usr/bin', 'Downloaded · ~/Downloads/Crash', 'Missing: ~/old/path',
     then 'moved from ...' (or 'copied from ...' while the original is still there)."""

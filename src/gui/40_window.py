@@ -358,6 +358,8 @@ class Win(Adw.ApplicationWindow):
             pg = self.pending_group(scope)                                        # a decision that blocks it comes before everything
             if pg: page.add(pg)
             page.add(self.program_group(scope))
+            sug = self.suggest_group(scope)
+            if sug: page.add(sug)
             sg = self.shared_group(scope)                                         # a second program under the same name: say so, start either
             if sg: page.add(sg)
         tech, refresh_tech = self.tech_group(scope)
@@ -1096,30 +1098,49 @@ class Win(Adw.ApplicationWindow):
         refill()
         return g
 
+    def suggest_group(self, scope):
+        hints = program_suggestions(scope)
+        if not hints: return None
+        g = Adw.PreferencesGroup(title="Suggestions", description="Usual for this program. Nothing changes until you press Add; it applies the next time the program starts.")
+        for key, want, title, why in hints:
+            row = Adw.ActionRow(title=title, subtitle=why, use_markup=False)
+            btn = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
+            btn.connect("clicked", lambda _b, key=key, want=want: self.add_suggestion(scope, key, want))
+            row.add_suffix(btn); g.add(row)
+        return g
+
+    def add_suggestion(self, scope, key, want):
+        try: add_item(scope, key, want)
+        except OSError as e: return self.toasts.add_toast(Adw.Toast(title=f"Could not save: {e.strerror or e}"))
+        self.refresh_program_page(scope)
+        self.toasts.add_toast(Adw.Toast(title="Saved. It applies the next time the program starts."))
+
     def talk_group(self, scope, on_change=None):
         g = Adw.PreferencesGroup(title="D-Bus services",
-                                 description="Extra session-bus names the program may talk to (advanced). A name gives it full access to that service.")
+                                 description="Extra session-bus names the program may talk to or own (advanced). A name gives it full access to that service.")
         rows = []
 
-        def add(row):
+        def add(row, key):
             v = row.get_text().strip()
             bad = talk_problem(v)
             if bad: return self.alert("Can't use that", bad)
-            add_item(scope, "talk", v)
+            add_item(scope, key, v)
             GLib.idle_add(refill)
             if on_change: on_change()
 
         def refill():
             for r in rows: g.remove(r)
             rows.clear()
-            new = Adw.EntryRow(title="New service (e.g. org.freedesktop.FileManager1)", show_apply_button=True)
-            new.connect("apply", add)
-            g.add(new); rows.append(new)
-            for v in raw_list(scope, "talk"):
-                r = Adw.ActionRow(title=v, use_markup=False)
-                rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=f"Remove {v}")
-                rm.connect("clicked", lambda _b, v=v: (remove_item(scope, "talk", v), GLib.idle_add(refill), on_change and on_change()))
-                r.add_suffix(rm); g.add(r); rows.append(r)
+            for key, hint, how in (("talk", "New service to talk to (e.g. org.freedesktop.FileManager1)", "Can talk to it"),
+                                   ("own", "New name to own (e.g. org.mozilla.firefox.*)", "Can own it and talk to it")):
+                new = Adw.EntryRow(title=hint, show_apply_button=True)
+                new.connect("apply", lambda r, key=key: add(r, key))
+                g.add(new); rows.append(new)
+                for v in raw_list(scope, key):
+                    r = Adw.ActionRow(title=v, subtitle=how, use_markup=False)
+                    rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text=f"Remove {v}")
+                    rm.connect("clicked", lambda _b, key=key, v=v: (remove_item(scope, key, v), GLib.idle_add(refill), on_change and on_change()))
+                    r.add_suffix(rm); g.add(r); rows.append(r)
         refill()
         return g
 

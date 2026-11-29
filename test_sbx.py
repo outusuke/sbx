@@ -667,6 +667,16 @@ class Units(unittest.TestCase):
         cfg, src = S["effective"]("app", {"ignore_config": True, "talk": ["org.x.Y"]})
         self.assertEqual((cfg["talk"], src[("talk", "org.x.Y")]), (["org.x.Y"], "flag"))
 
+    def test_own_names_are_checked_like_talk_names_in_the_file_and_on_the_command_line(self):
+        S = self.S
+        sc, ls, _ = S["parse_conf"](self.write("o.conf", "own=org.mozilla.firefox.*\nown=org.*\nown=\n"))
+        self.assertEqual(ls["own"], ["org.mozilla.firefox.*"])
+        o, _ = S["parse_options"](["--own=org.mozilla.firefox.*", "prog"])
+        self.assertEqual(o, {"own": ["org.mozilla.firefox.*"]})
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()): S["parse_options"](["--own=org.*"])
+        cfg, src = S["effective"]("app", {"ignore_config": True, "own": ["org.x.Y"]})
+        self.assertEqual((cfg["own"], src[("own", "org.x.Y")]), (["org.x.Y"], "flag"))
+
     def test_system_bus_switches_are_off_by_default_and_come_from_the_file_and_the_flags(self):
         S = self.S
         for k in ("bluetooth", "battery", "avahi"): self.assertIs(S["SCALARS"][k], False, k)
@@ -2737,7 +2747,7 @@ class Units(unittest.TestCase):
     def test_schema_lists_every_setting(self):
         sch = self.S["schema"]()
         self.assertEqual(sch["switches"], self.S["SCALARS"])
-        self.assertEqual(set(sch["lists"]), {"whitelist", "read_only", "env", "setenv", "allow_syscall", "talk"})
+        self.assertEqual(set(sch["lists"]), {"whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own"})
         self.assertIn(".ssh", sch["sensitive"])
 
 
@@ -3501,6 +3511,12 @@ class Ported(unittest.TestCase):
         self.assertIn(f"{rt}/bus", args); self.assertIn("DBUS_SESSION_BUS_ADDRESS", args); self.assertNotIn("GTK_USE_PORTAL", args)
         _, args, _ = S["build"]("/bin/true", [], False, {"portals": False, "ignore_config": True})
         self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", args)
+
+    def test_own_names_open_the_session_proxy_and_become_own_rules(self):
+        S = load_sbx(); rt = S["runtime_dir"]()
+        self.assertEqual(S["bus_rules"]({"portals": False, "own": ["org.mozilla.firefox.*", "org.*"]}), ["--own=org.mozilla.firefox.*"])
+        _, args, _ = S["build"]("/bin/true", [], False, {"own": ["org.mozilla.firefox.*"], "portals": False, "ignore_config": True})
+        self.assertIn(f"{rt}/bus", args); self.assertIn("DBUS_SESSION_BUS_ADDRESS", args)
 
     # -- GNOME Shell integration (gnome_shell, gnome_shell_manage)
     def test_gnome_shell_rules_are_per_method_on_one_path_and_never_talk(self):
@@ -5053,7 +5069,7 @@ class Gui(unittest.TestCase):
         G = self.G
         os.makedirs(G["APPS"], exist_ok=True)
         with open(f"{G['APPS']}/app.conf", "w") as f: f.write("net=0\nsetenv=A=1\n")
-        self.assertEqual(G["effective_lists"]("app"), {"setenv": ["A=1"]})
+        self.assertEqual(G["effective_lists"]("app"), {"setenv": ["A=1"], "own": []})
         self.assertTrue(G["add_item"]("app", "setenv", "ICED_BACKEND=tiny-skia")); G["add_item"]("app", "setenv", "ICED_BACKEND=tiny-skia")   # twice: once
         with open(f"{G['APPS']}/app.conf") as f: self.assertEqual(f.read(), "net=0\nsetenv=A=1\nsetenv=ICED_BACKEND=tiny-skia\n")
         self.assertEqual([w for _k, w, *_ in G["log_hints"](self.run_log(*self.WGPU, code=101), {}, G["effective_lists"]("app"))], ["WGPU_BACKEND=gl"])      # that one is gone, the other stays
@@ -5110,6 +5126,28 @@ class Gui(unittest.TestCase):
         self.assertEqual(G["raw_list"]("app", "talk"), ["org.freedesktop.FileManager1"])
         G["remove_item"]("app", "talk", "org.freedesktop.FileManager1")
         self.assertEqual(G["raw_list"]("app", "talk"), [])
+
+    def test_firefox_is_suggested_the_remote_name_until_it_is_in_the_settings(self):
+        G = self.G
+        self.assertEqual([(k, v) for k, v, *_ in G["program_suggestions"]("firefox")], [("own", "org.mozilla.firefox.*")])
+        self.assertEqual(G["program_suggestions"]("anki"), [])
+        G["add_item"]("firefox", "own", "org.mozilla.firefox.*")
+        self.assertEqual(G["program_suggestions"]("firefox"), [])
+
+    def test_a_program_under_another_name_is_suggested_by_the_file_it_runs(self):
+        G = self.G
+        os.makedirs(f"{G['CONF']}/origins", exist_ok=True)
+        with open(f"{G['CONF']}/origins/ff2", "w") as f: f.write("/usr/bin/firefox\n")
+        self.assertEqual(len(G["program_suggestions"]("ff2")), 1)
+
+    def test_the_suggestion_group_only_exists_when_there_is_something_to_suggest(self):
+        G = self.G; win = mock.MagicMock()
+        self.assertIsNone(G["Win"].suggest_group(win, "anki"))
+        self.assertIsNotNone(G["Win"].suggest_group(win, "firefox"))
+        win = types.SimpleNamespace(refresh_program_page=mock.Mock(), toasts=mock.Mock())
+        G["Win"].add_suggestion(win, "firefox", "own", "org.mozilla.firefox.*")
+        self.assertEqual(G["raw_list"]("firefox", "own"), ["org.mozilla.firefox.*"])
+        win.refresh_program_page.assert_called_once_with("firefox")
 
 
     def test_environment_variables_can_be_added_replaced_and_removed_from_the_window(self):

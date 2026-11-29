@@ -67,7 +67,7 @@ SCALARS = {"net": True, "net_private": False, "private": False, "wayland": True,
 SHARE_DIRS = {"Downloads": "DOWNLOAD", "Documents": "DOCUMENTS", "Pictures": "PICTURES", "Music": "MUSIC", "Videos": "VIDEOS"}
 SHARE_DEFAULT = ",".join(SHARE_DIRS)
 _SHARE_ONE = "(?:" + "|".join(SHARE_DIRS) + ")"
-LISTS = ("whitelist", "read_only", "env", "setenv", "allow_syscall", "talk")
+LISTS = ("whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own")
 # gtk_portal is a value too: auto (or no line), 1 or 0. With portals=1 it decides whether GTK_USE_PORTAL=1 is set: auto sets it, except
 # when the host's cursor size is 0 (the one confirmed GTK crash); 1 and 0 force it on or off.
 LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1",

@@ -14,7 +14,7 @@ sbx --net=none --here python3 script.py
 ## Install
 
 Needs Linux, Python 3.8+ and `bubblewrap` (0.8+ unless `userns=1`).
-Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits).
+Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `own`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits).
 
 ```
 sudo apt install bubblewrap         # or your distro's equivalent
@@ -123,7 +123,7 @@ Launch arguments: `args=--profile work` in a program's settings file adds those 
 
 Environment variables: `setenv=NAME=value` sets one for the program, `env=NAME` passes your own value through (also `--setenv=NAME=value`). `sbx-gui` has a list for both on each program's page.
 
-D-Bus names: `talk=org.freedesktop.FileManager1` (or `--talk=NAME`) lets the program call that session-bus name through `xdg-dbus-proxy`. It gives full access to that service, so list only what the program needs. A wildcard needs three parts before the `.*` (`org.example.App.*`). `sbx-gui` has a list for it.
+D-Bus names: `talk=org.freedesktop.FileManager1` (or `--talk=NAME`) lets the program call that session-bus name through `xdg-dbus-proxy`. It gives full access to that service, so list only what the program needs. A wildcard needs three parts before the `.*` (`org.example.App.*`). `own=NAME` (or `--own=NAME`) also lets the program register that name, which includes talking to it: `own=org.mozilla.firefox.*` lets a second Firefox launch reach the running one instead of stopping with "already running". `sbx-gui` has a list for each.
 
 `bluetooth=1`, `battery=1` and `avahi=1` (or `--bluetooth`, `--battery`, `--avahi`) open one system-bus name each: `org.bluez`, `org.freedesktop.UPower`, `org.freedesktop.Avahi` (Web Bluetooth, the battery API, Cast and network discovery in Chrome). The program gets a filtered copy of the system bus with only those names. Bluetooth reaches nearby devices even with `net=0`, and Avahi lists the services on your local network.
 

@@ -91,9 +91,9 @@ LIMIT_ROWS = (("memory", "Memory limit (MB)", "The program can't use more memory
               ("cpu", "CPU limit (% of one core)", "100 is one full core, 400 is four.", 6400, 25),
               ("tasks", "Process limit", "Most processes and threads the program may have at once.", 100000, 50))
 LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%"}
-HINT_LISTS = ("setenv",)        # lists a troubleshooting hint may add to
+HINT_LISTS = ("setenv", "own")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
-# The window edits whitelist, read_only, setenv, env and talk; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
+# The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
 # What the summary line calls the switches that give a program something: key -> words.
 CAN = (("gpu", "graphics"), ("sound", "sound"), ("camera", "camera"), ("input", "controllers"), ("alsa", "ALSA sound"), ("printing", "printing"),
        ("x11", "X11"), ("portals", "desktop portals"), ("tray", "tray icon"), ("mpris", "media keys"), ("a11y", "screen reader"), ("gnome_shell", "GNOME Shell extensions"), ("kde", "KDE Plasma integration"), ("kvm", "virtual machines"), ("ntsync", "Wine sync"), ("rocm", "AMD compute"), ("bluetooth", "Bluetooth"), ("battery", "battery state"), ("avahi", "network discovery"), ("ssh_agent", "your SSH agent"))
@@ -151,6 +151,11 @@ LOG_HINTS = [
      "x11", True, "Try X11 (a guess)",
      "The program crashed right after starting and left no reason in the log. It may be a GUI that needs X11. This weakens isolation, so use it only for this program.", {}),
 ]
+# Suggestions that depend on the program, not on a failed run: file name -> [(list key, value, title, why)]. Shown on its page until set.
+PROGRAM_SUGGESTIONS = {
+    "firefox": [("own", "org.mozilla.firefox.*", "Let a second launch reach the running Firefox",
+                 "Without it, opening a link or a new window from outside Firefox ends with \u201calready running but not responding\u201d.")],
+}
 # Log page colors: the first pattern that matches a line's text picks its kind (see log_line_parts).
 LOG_KINDS = [
     (r"^EXIT code=0\b", "exit_ok"),
