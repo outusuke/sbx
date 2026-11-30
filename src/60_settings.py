@@ -79,4 +79,8 @@ def effective(name, o):
     for k in ("env", "setenv", "allow_syscall", "talk", "own"):
         for v in o.get(k, []):
             if v not in cfg[k]: cfg[k].append(v); src[(k, v)] = "flag"
+    share = PRESETS.get(cfg["limits"])
+    if share:
+        for k, v in (("memory", f"{share}%"), ("cpu", f"{max(100, (os.cpu_count() or 1) * share)}%")):      # cpu: never below one core
+            if not cfg[k]: cfg[k], src[k] = v, f"limits={cfg['limits']}"
     return cfg, src

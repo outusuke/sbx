@@ -72,8 +72,12 @@ _SHARE_ONE = "(?:" + "|".join(SHARE_DIRS) + ")"
 LISTS = ("whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own")
 # gtk_portal is a value too: auto (or no line), 1 or 0. With portals=1 it decides whether GTK_USE_PORTAL=1 is set: auto sets it, except
 # when the host's cursor size is 0 (the one confirmed GTK crash); 1 and 0 force it on or off.
-LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1", "linger": r"\d+|forever",
+LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1", "linger": r"\d+|forever", "limits": r"light|balanced|heavy",
           "share_dirs": _SHARE_ONE + r"(?:\s*,\s*" + _SHARE_ONE + ")*", "args": r"[^\n]*"}
+# limits=NAME: memory and cpu as this percent of the machine, wherever they are not set.
+PRESETS = {"light": 25, "balanced": 50, "heavy": 75}
+# systemd-run accepts a limit and ignores it when your user session does not manage that controller.
+LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids"}
 # Folders in your home that hold secrets. Sharing one (or a folder around one) needs allow_sensitive=1 / --allow-sensitive.
 SENSITIVE = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials", ".password-store", ".config/gcloud",
              ".config/gh", ".config/rclone", ".local/share/keyrings", ".mozilla", ".thunderbird", ".config/google-chrome",

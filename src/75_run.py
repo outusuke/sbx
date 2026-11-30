@@ -118,6 +118,8 @@ def run(prog, args, opts):
         teardown(st); undo_exec_bit(prog, restore); die(f"memory/tasks/cpu limits need systemd-run: {install_hint('systemd')}")
     os.makedirs(f"{HOMES}/{name}", mode=0o700, exist_ok=True)
     cfg, _ = effective(name, opts)
+    off = unenforced_limits(cfg)
+    if off: warn(f"not limiting {', '.join(off)}: systemd gives your user session no {', '.join(LIMIT_CONTROLLER[k] for k in off)} controller (sbx doctor shows the fix)")
     log("START allow=[" + ",".join(k for k in SCALARS if cfg[k]) + "]", name)
     try: mark_running(name)
     except OSError: pass                          # only `sbx stop`, `sbx list` and the running-check of `sbx clean` need it

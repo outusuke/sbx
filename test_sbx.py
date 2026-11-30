@@ -643,13 +643,45 @@ class Units(unittest.TestCase):
         cfg, _ = self.S["effective"]("app", {"ignore_config": True})
         self.assertEqual((cfg["net"], cfg["gpu"], cfg["whitelist"]), (True, True, []))
 
+    def test_a_limits_preset_fills_in_only_the_memory_and_cpu_that_are_unset(self):
+        S = self.S
+        self.write(".config/sbx/apps/app.conf", "limits=balanced\ncpu=50%\nlimits=huge\n")
+        self.write(".config/sbx/apps/small.conf", "limits=light\n")
+        with mock.patch.object(os, "cpu_count", lambda: 8):
+            cfg, src = S["effective"]("app", {})
+            self.assertIn("limits=huge", "\n".join(self.warned))
+            self.assertEqual((cfg["memory"], cfg["cpu"]), ("50%", "50%"))
+            self.assertEqual((src["memory"], src["cpu"]), ("limits=balanced", "apps/app.conf"))
+            self.assertEqual(S["effective"]("app", {"limits": "heavy", "memory": "1G"})[0]["memory"], "1G")
+            self.assertEqual(S["effective"]("app", {"limits": "heavy"})[0]["memory"], "75%")
+            self.assertEqual(S["effective"]("small", {})[0]["cpu"], "200%")
+        with mock.patch.object(os, "cpu_count", lambda: 2):
+            self.assertEqual(S["effective"]("small", {})[0]["cpu"], "100%")
+        self.assertEqual(S["effective"]("app", {"ignore_config": True})[0]["memory"], "")
+
+    def test_limits_the_user_session_cannot_enforce_are_named(self):
+        S, cfg = self.S, {"memory": "2G", "cpu": "", "tasks": "64"}
+        for have, want in ((None, []), ({"cpu", "memory", "pids"}, []), ({"cpu", "memory"}, ["tasks"]), (set(), ["memory", "tasks"])):
+            with mock.patch.dict(S, {"user_controllers": lambda have=have: have}):
+                self.assertEqual(S["unenforced_limits"](cfg), want, have)
+
+    def test_doctor_says_which_limit_controllers_the_user_session_lacks(self):
+        S, which = self.S, shutil.which
+        for have, want in (({"pids"}, r"WARN\s+systemd user session doesn't manage: memory, cpu\n.*Delegate=memory cpu"),
+                           ({"cpu", "memory", "pids"}, r"OK\s+systemd user session manages memory, cpu, pids")):
+            with mock.patch.dict(S, {"user_controllers": lambda have=have: have}), \
+                 mock.patch.object(shutil, "which", lambda n: "/usr/bin/systemd-run" if n == "systemd-run" else which(n)), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                S["doctor"]()
+            self.assertRegex(out.getvalue(), want)
+
     def test_command_line_validation(self):
         parse = self.S["parse_options"]
         o, rest = parse(["--net=none", "--memory=2G", "--env=A", "--setenv=B=c", "--allow-syscall=io_uring", "--name=x", "prog", "-q"])
         self.assertEqual(o, {"net": False, "memory": "2G", "env": ["A"], "setenv": ["B=c"], "allow_syscall": ["io_uring"], "name": "x"})
         self.assertEqual(rest, ["prog", "-q"])
         self.assertEqual(parse(["--", "clean"])[1], ["clean"])
-        for bad in (["--nope"], ["--memory=lots"], ["--env=1x"], ["--setenv=NOVALUE"], ["--allow-syscall=bpf"], ["--tasks="]):
+        for bad in (["--nope"], ["--memory=lots"], ["--env=1x"], ["--setenv=NOVALUE"], ["--allow-syscall=bpf"], ["--tasks="], ["--limits=huge"]):
             with self.assertRaises(SystemExit, msg=bad), contextlib.redirect_stderr(io.StringIO()): parse(bad)
 
     def test_talk_names_are_checked_the_same_in_the_file_and_on_the_command_line(self):
@@ -6000,6 +6032,12 @@ class Isolation(unittest.TestCase):
         r = self.sbx_run("preview", "--memory=1G", "--tasks=64", "/bin/true")
         self.assertTrue(r.stdout.startswith("systemd-run --user --scope --quiet -pMemoryMax=1G -pTasksMax=64 -- bwrap "), r.stdout)
         self.assertNotEqual(self.sbx_run("preview", "--memory=lots", "/bin/true").returncode, 0)
+
+    def test_a_limits_preset_becomes_systemd_run_properties(self):
+        r = self.sbx_run("preview", "--limits=balanced", "--memory=1G", "/bin/true")
+        self.assertRegex(r.stdout, r"^systemd-run --user --scope --quiet -pMemoryMax=1G -pCPUQuota=\d+% -- bwrap ")
+        r = self.sbx_run("show", "--limits=light", "firefox")
+        self.assertRegex(r.stdout, r"memory\s+= 25%\s+\[limits=light\]")
 
     def test_doctor_show_and_schema(self):
         r = self.sbx_run("doctor")

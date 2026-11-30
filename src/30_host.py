@@ -296,3 +296,18 @@ def gsettings_keyfile(dst, live):
         fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f: f.write(text)
     return dst
+
+
+def user_controllers():
+    """The cgroup controllers your systemd user session manages, or None when that can't be read (cgroup v1, no user session)."""
+    uid = os.getuid()
+    try:
+        with open(f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/cgroup.controllers") as f: return set(f.read().split())
+    except OSError:
+        return None
+
+
+def unenforced_limits(cfg):
+    """The limits set in CFG that systemd-run would accept and then ignore."""
+    have = user_controllers()
+    return [k for k, c in LIMIT_CONTROLLER.items() if cfg.get(k) and have is not None and c not in have]

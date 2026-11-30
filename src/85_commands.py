@@ -947,6 +947,12 @@ def doctor():
         row("WARN" if pr else "OK", "pasta can set up a network" if not pr else "pasta cannot set up a network: " + pr, "only needed for net_private=1" if pr else "")
     sd = shutil.which("systemd-run")
     row("OK" if sd else "WARN", "systemd-run", "" if sd else "only needed for memory/tasks/cpu limits")
+    have = user_controllers()
+    if sd and have is not None:
+        lack = [c for c in LIMIT_CONTROLLER.values() if c not in have]
+        if lack: row("WARN", f"systemd user session doesn't manage: {', '.join(lack)}",
+                     f"only needed for memory/tasks/cpu limits, which are ignored without it: sudo systemctl edit user@.service, add [Service] and Delegate={' '.join(lack)}, then log in again")
+        else: row("OK", f"systemd user session manages {', '.join(LIMIT_CONTROLLER.values())}")
     wp = wayland_path()
     if wp: row("OK" if wl_supported(wp) else "WARN", f"Wayland socket {wp}",
                "" if wl_supported(wp) else "the compositor has no wp_security_context_v1: programs get full Wayland access (wayland_strict=1 turns Wayland off instead). Where it has one, wayland_strict is on unless you set it")

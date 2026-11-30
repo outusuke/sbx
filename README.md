@@ -94,7 +94,8 @@ The program goes to `~/Apps/NAME` and is shared with it read-only. Its launcher 
 | `--no-share-dirs` | no per-program folders in Downloads, Documents, Pictures, Music, Videos |
 | `--name=NAME` | separate home and settings |
 | `--app-id=ID` | the id the desktop is told the program has (a launcher's file name without `.desktop`); `sbx desktop` sets it |
-| `--memory=2G` `--tasks=512` `--cpu=200%` | limits |
+| `--memory=2G` `--tasks=512` `--cpu=200%` | limits; they need systemd's `memory`, `cpu` and `pids` controllers for your user, and sbx warns (and `sbx doctor` shows the fix) when one is missing |
+| `--limits=light\|balanced\|heavy` | memory and CPU at 25 / 50 / 75% of this machine, wherever `--memory` and `--cpu` are not set. Setting: `limits` |
 | `--gtk-portal=auto\|1\|0` | with `--portals`: tell GTK programs to use the file chooser portal. `auto` (default) does, except when your desktop's cursor size is 0, which crashes GTK (sbx says so); `1`/`0` force it. Setting: `gtk_portal` |
 | `--linger=SECONDS` | how long what the program leaves behind after it exits (a second Firefox profile started from the first one's menu) may keep running before sbx ends it. Default: no limit, the program handles its own exit and the sandbox stays until its last process is gone (or `sbx stop`). With `--linger=5`, sbx SIGTERMs what is left after 5 s and SIGKILLs it 5 s later. Setting: `linger` |
 | `--ignore-config` | ignore settings files |

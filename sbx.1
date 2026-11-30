@@ -436,6 +436,18 @@ Setting:
 .BR \-\-memory=2G ", " \-\-tasks=512 ", " \-\-cpu=200%
 Resource limits, through
 .BR "systemd\-run \-\-user" .
+If your systemd user session does not manage the controller a limit needs, systemd ignores the limit; sbx warns when it starts the program, and
+.B "sbx doctor"
+shows the fix.
+.TP
+.BR \-\-limits=light|balanced|heavy
+Memory and CPU limits sized to this machine: 25, 50 or 75% of its memory and of its cores (never less than one core). Fills in only what
+.B memory
+and
+.B cpu
+leave unset.
+Setting:
+.BR limits .
 .TP
 .BI \-\-name= NAME
 Use another private home, machine\-id and settings name than the program's.
@@ -524,7 +536,7 @@ args is a line of command\-line arguments, split like a shell would (quotes work
 any arguments given at start. For example args=\-\-profile work. An unclosed quote is reported and the line ignored.
 .PP
 Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks, linger,
-cpu (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
+cpu, limits (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
 .PP
 .B sbx show
 prints the result of all this.
