@@ -91,6 +91,8 @@ SHARE_NAMES = ("Downloads", "Documents", "Pictures", "Music", "Videos")      # t
 SHARE_ALL = ",".join(SHARE_NAMES)
 WL_RESTRICTED = False      # can this desktop restrict Wayland programs (wp_security_context_v1)? Learned from `sbx schema`; wayland_strict is on by default only where it can
 SBX_VERSION = ""          # learned from `sbx schema`, so it is never a second copy of the number in sbx
+PRESET_VALUES = {}        # limits preset -> the memory, cpu and io it sets on this machine; learned from `sbx schema`
+CONTROLLERS = None        # the cgroup controllers your systemd user session manages (None: sbx can't tell); learned from `sbx schema`
 GROUP_INFO = {"What can this program use?": "Changes apply the next time the program starts. Everything else on your computer stays hidden from it."}      # a line under a group's title
 ADVANCED = ("portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
 SWITCHES = {k: (t, s, d) for _, rows in GROUPS for k, t, s, d in rows}
@@ -111,7 +113,10 @@ LISTS = ("whitelist", "read_only")
 LIMIT_ROWS = (("memory", "Memory limit (MB)", "The program can't use more memory than this.", 262144, 256),
               ("cpu", "CPU limit (% of one core)", "100 is one full core, 400 is four.", 6400, 25),
               ("tasks", "Process limit", "Most processes and threads the program may have at once.", 100000, 50))
-LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%"}
+LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "limits": r"light|balanced|heavy", "io": r"low|normal|high|[1-9]\d{0,3}|10000"}
+LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids", "io": "io"}      # replaced by sbx's own table, see load_schema
+PRESET_CHOICES = (("", "Custom"), ("light", "Light"), ("balanced", "Balanced"), ("heavy", "Heavy"))
+IO_CHOICES = (("", "No limit"), ("low", "Low"), ("normal", "Normal"), ("high", "High"))
 HINT_LISTS = ("setenv", "own", "talk")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
 # The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
@@ -320,6 +325,55 @@ def limit_choice(scope, key, n):
 def set_limit(scope, key, text):
     """Write KEY=TEXT ('' keeps the program unlimited whatever the defaults say), or, with None, drop the line so the default applies."""
     save(scope, [l for l in read_lines(scope) if key_of(l) != key] + ([f"{key}={text}"] if text is not None else []))
+
+
+def preset_in_force(scope):
+    """The limits= preset that applies to SCOPE (its own file, else the default file), or ''."""
+    name = limit_text(scope, "limits")
+    return name if name in PRESET_VALUES else ""
+
+
+def limit_shown(scope, key):
+    """(text, preset) for the limit KEY as the window shows it: what the files say, else what the preset in force sets (then preset is its name)."""
+    text, name = limit_text(scope, key), preset_in_force(scope)
+    return (text, "") if text or not name else (PRESET_VALUES[name].get(key, ""), name)
+
+
+def make_custom(scope):
+    """Leave the preset: write the numbers it was setting into the file of SCOPE, then drop its limits= line (an empty one where the defaults have a preset)."""
+    name = preset_in_force(scope)
+    if not name: return
+    for key, value in PRESET_VALUES[name].items():
+        if not limit_text(scope, key): set_limit(scope, key, value)
+    set_limit(scope, "limits", "" if scope is not None and limit_own(None, "limits") else None)
+
+
+def set_preset(scope, name):
+    """Choose the preset NAME ('' is Custom): memory, cpu and io lines go, so the preset fills them in (an empty line cancels the defaults' own)."""
+    if not name: return make_custom(scope)
+    for key in PRESET_VALUES[name]: set_limit(scope, key, "" if scope is not None and limit_own(None, key) else None)
+    set_limit(scope, "limits", name)
+
+
+def text_choice(scope, key, text):
+    """What the file of SCOPE should say once a choice row shows TEXT: None (no line) when the default already says it, else TEXT ('' is none on purpose)."""
+    default = (limit_own(None, key) or "") if scope is not None else ""
+    return None if text == default else text
+
+
+def limit_unavailable(key):
+    """Why the limit KEY has no effect on this desktop, or ''."""
+    c = LIMIT_CONTROLLER.get(key)
+    if CONTROLLERS is None or c is None or c in CONTROLLERS: return ""
+    return f"Your systemd session doesn't manage the {c} controller, so this is ignored (sbx doctor shows the fix)."
+
+
+def limit_subtitle(sub, key, text, preset, exact):
+    """The subtitle of a limit row: SUB, where TEXT comes from when the row can't just show it, then why the limit has no effect here."""
+    if preset: sub = f"{sub} The {preset} preset sets {text}; changing this makes the limits custom."
+    elif not exact: sub = f"{sub} The settings file says {text}; changing this replaces it."
+    off = limit_unavailable(key)
+    return f"{sub} {off}" if off else sub
 
 
 def args_text(scope):
@@ -1179,7 +1233,7 @@ def desktop_args(scope, pattern, via="", dry=False):
 
 def load_schema():
     """Ask sbx which switches and secret folders exist, so this window can't drift from the command line."""
-    global GROUPS, SWITCHES, SENSITIVE, LIMIT_PATTERNS, WL_RESTRICTED, SBX_VERSION
+    global GROUPS, SWITCHES, SENSITIVE, LIMIT_PATTERNS, LIMIT_CONTROLLER, PRESET_VALUES, CONTROLLERS, WL_RESTRICTED, SBX_VERSION
     try:
         r = subprocess.run([sbx_cmd(), "schema"], capture_output=True, text=True, timeout=10)
         sch = json.loads(r.stdout)
@@ -1191,6 +1245,8 @@ def load_schema():
     SENSITIVE = list(sch.get("sensitive", SENSITIVE))
     WL_RESTRICTED = bool(sch.get("wayland_restricted"))
     LIMIT_PATTERNS = {k: sch.get("limits", {}).get(k, v) for k, v in LIMIT_PATTERNS.items()}      # what sbx accepts for a limit
+    PRESET_VALUES, CONTROLLERS = dict(sch.get("presets", {})), sch.get("controllers")
+    LIMIT_CONTROLLER = dict(sch.get("limit_controller", LIMIT_CONTROLLER))
     groups = [(t, [row for row in rows if row[0] in known]) for t, rows in GROUPS]
     missing = [k for k in sch["switches"] if k not in {row[0] for _, rows in groups for row in rows}]
     if missing: groups.append(("Other", [(k, k.replace("_", " ").capitalize(), "Setting from sbx", bool(sch["switches"][k])) for k in missing]))
@@ -2102,43 +2158,108 @@ class Win(Adw.ApplicationWindow):
         return row
 
     def limits_group(self, scope, on_change=None):
-        """ajail's Resource limits: how much memory, CPU and how many processes the program may use. Written as memory=, cpu= and tasks= lines."""
+        """Resource limits: a preset, then how much memory, CPU and disk priority and how many processes the program may use. Written as limits=, memory=, cpu=, io= and tasks= lines."""
         g = Adw.PreferencesGroup(title="Resource limits",
                                  description="0 means no limit. Keeps one program from using all your memory or CPU. Needs systemd (systemd-run --user): "
                                              "without it sbx won't start a program that has a limit.")
-        for key, title, sub, upper, step in LIMIT_ROWS: g.add(self.limit_row(scope, key, title, sub, upper, step, on_change))
+        shows = []
+        g.add(self.preset_row(scope, shows, on_change))
+        for key, title, sub, upper, step in LIMIT_ROWS: g.add(self.limit_row(scope, key, title, sub, upper, step, on_change, shows))
+        g.add(self.io_row(scope, on_change, shows))
         return g
 
-    def limit_row(self, scope, key, title, sub, upper, step, on_change=None):
+    def preset_row(self, scope, shows, on_change=None):
+        """The preset that sizes the limits to this machine. Changing a limit by hand turns it into Custom."""
+        row = Adw.ComboRow(title="Preset", subtitle="Sizes the limits below to this machine. Changing one of them makes this Custom.",
+                           model=Gtk.StringList.new([t for _, t in PRESET_CHOICES]), use_markup=False)
+        names = [v for v, _ in PRESET_CHOICES]
+        busy = [False]
+
+        def show():
+            busy[0] = True
+            row.set_selected(names.index(preset_in_force(scope)) if preset_in_force(scope) in names else 0)
+            busy[0] = False
+
+        def changed(*_):
+            if busy[0]: return
+            set_preset(scope, names[row.get_selected()])
+            for s in shows: s()
+            if on_change: on_change()
+        row.connect("notify::selected", changed)
+        shows.append(show)
+        show()
+        return row
+
+    def io_row(self, scope, on_change=None, shows=None):
+        """Disk priority. A number in the settings file (io=500) isn't one of the choices: it is left alone until this is changed."""
+        sub = "How the program's disk use ranks against your other programs while they compete for the disk."
+        shows = [] if shows is None else shows
+        row = Adw.ComboRow(title="Disk priority", subtitle=sub, model=Gtk.StringList.new([t for _, t in IO_CHOICES]), use_markup=False)
+        undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
+        row.add_suffix(undo)
+        values = [v for v, _ in IO_CHOICES]
+        busy = [False]
+
+        def show():
+            text, preset = limit_shown(scope, "io")
+            busy[0] = True
+            row.set_selected(values.index(text) if text in values else 0)
+            busy[0] = False
+            row.set_subtitle(limit_subtitle(sub, "io", text, preset, text in values))
+            row.set_sensitive(not limit_unavailable("io"))
+            undo.set_visible(limit_own(scope, "io") is not None)
+
+        def changed(*_):
+            if busy[0]: return
+            make_custom(scope)
+            set_limit(scope, "io", text_choice(scope, "io", values[row.get_selected()]))
+            for s in shows: s()
+            if on_change: on_change()
+
+        def reset(*_):
+            set_limit(scope, "io", None)
+            for s in shows: s()
+            if on_change: on_change()
+        row.connect("notify::selected", changed)
+        undo.connect("clicked", reset)
+        shows.append(show)
+        show()
+        return row
+
+    def limit_row(self, scope, key, title, sub, upper, step, on_change=None, shows=None):
         """One limit as a spin row with an undo button (shown while this program's own file sets it). A value the row can't show exactly,
         like memory=50%, is left alone until the row is changed; its subtitle says what the file contains."""
         row = Adw.SpinRow(title=title, subtitle=sub, use_markup=False,
                           adjustment=Gtk.Adjustment(value=0, lower=0, upper=upper, step_increment=step, page_increment=step * 10))
         undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
         row.add_suffix(undo)
+        shows = [] if shows is None else shows
         busy = [False]
 
         def show():
-            text = limit_text(scope, key)
+            text, preset = limit_shown(scope, key)
             n, exact = limit_number(key, text)
             busy[0] = True
             row.set_value(min(n, upper))
             busy[0] = False
-            row.set_subtitle(sub if exact and n <= upper else f"{sub} The settings file says {text}; changing this replaces it.")
+            row.set_subtitle(limit_subtitle(sub, key, text, preset, exact and n <= upper))
+            row.set_sensitive(not limit_unavailable(key))
             undo.set_visible(limit_own(scope, key) is not None)
 
         def changed(*_):
             if busy[0]: return
+            make_custom(scope)
             set_limit(scope, key, limit_choice(scope, key, int(row.get_value())))
-            show()
+            for s in shows: s()
             if on_change: on_change()
 
         def reset(*_):
             set_limit(scope, key, None)
-            show()
+            for s in shows: s()
             if on_change: on_change()
         row.connect("notify::value", changed)
         undo.connect("clicked", reset)
+        shows.append(show)
         show()
         return row
 

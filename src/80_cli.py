@@ -12,7 +12,7 @@ FLAGS = {"--net=none": ("net", False), "--net-private": ("net_private", True), "
          **{"--" + k.replace("_", "-"): (k, True) for k in (*PORTAL_EXTRA, *PORTAL_DEFAULT_ON, "portal_file_transfer")},
          **{"--no-" + k.replace("_", "-"): (k, False) for k in (*PORTAL_TOGGLES, *PORTAL_DEFAULT_ON, "portal_file_transfer")}}
 VALUE_FLAGS = {"--whitelist": "whitelist", "--read-only": "read_only", "--env": "env", "--setenv": "setenv",
-               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--limits": "limits", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
+               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--limits": "limits", "--io": "io", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
                "--loader": "loader", "--app-id": "app_id"}
 APP_ID = r"[A-Za-z0-9._+-]{1,255}"       # what a desktop file name (without .desktop) may hold; a window id for the compositor
 COMMANDS = ("preview", "show", "doctor", "clean", "reset", "link", "desktop", "open", "schema", "list", "stop", "rebind", "export", "import", "install", "uninstall")
@@ -72,7 +72,8 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "  --own=NAME             let the program own this session-bus name, e.g. org.mozilla.firefox.* (xdg-dbus-proxy); it can talk to it too\n"
          "  --bluetooth --battery --avahi   Bluetooth (org.bluez), battery and power state (UPower), network service discovery (Avahi): through the system bus (xdg-dbus-proxy)\n"
          "  --memory=2G --tasks=512 --cpu=200%   limits (systemd-run --user)\n"
-         "  --limits=light|balanced|heavy   memory and cpu at 25, 50 or 75% of this machine, where --memory and --cpu aren't set\n"
+         "  --io=low|normal|high   disk priority against your other programs (or a systemd IOWeight, 1 to 10000)\n"
+         "  --limits=light|balanced|heavy   memory and cpu at 25, 50 or 75% of this machine and a disk priority, where --memory, --cpu and --io aren't set\n"
          "  --linger=SECONDS       end what the program leaves behind after it exits after this long (default: never; the sandbox ends with its last process or sbx stop)\n"
          "  --gtk-portal=auto|1|0  tell GTK programs to use the file chooser portal (with --portals): auto does, except where the host's cursor size is 0\n"
          "  --name=NAME            use another private home and settings name than the program's\n"
@@ -129,4 +130,6 @@ def schema():
     """What sbx-gui needs to know, so the two can't drift apart."""
     return {"version": VERSION, "switches": SCALARS, "lists": list(LISTS), "limits": {k: v for k, v in LIMITS.items()},
             "sensitive": SENSITIVE, "outside": list(OUTSIDE), "syscalls": sorted(EXTRA_SYSCALLS) + ["io_uring"],
+            "presets": {k: preset_limits(k) for k in PRESETS}, "limit_controller": LIMIT_CONTROLLER,
+            "controllers": None if user_controllers() is None else sorted(user_controllers()),
             "wayland_restricted": bool(wayland_path() and wl_supported(wayland_path()))}      # can this desktop restrict Wayland programs?

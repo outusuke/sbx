@@ -128,6 +128,55 @@ def set_limit(scope, key, text):
     save(scope, [l for l in read_lines(scope) if key_of(l) != key] + ([f"{key}={text}"] if text is not None else []))
 
 
+def preset_in_force(scope):
+    """The limits= preset that applies to SCOPE (its own file, else the default file), or ''."""
+    name = limit_text(scope, "limits")
+    return name if name in PRESET_VALUES else ""
+
+
+def limit_shown(scope, key):
+    """(text, preset) for the limit KEY as the window shows it: what the files say, else what the preset in force sets (then preset is its name)."""
+    text, name = limit_text(scope, key), preset_in_force(scope)
+    return (text, "") if text or not name else (PRESET_VALUES[name].get(key, ""), name)
+
+
+def make_custom(scope):
+    """Leave the preset: write the numbers it was setting into the file of SCOPE, then drop its limits= line (an empty one where the defaults have a preset)."""
+    name = preset_in_force(scope)
+    if not name: return
+    for key, value in PRESET_VALUES[name].items():
+        if not limit_text(scope, key): set_limit(scope, key, value)
+    set_limit(scope, "limits", "" if scope is not None and limit_own(None, "limits") else None)
+
+
+def set_preset(scope, name):
+    """Choose the preset NAME ('' is Custom): memory, cpu and io lines go, so the preset fills them in (an empty line cancels the defaults' own)."""
+    if not name: return make_custom(scope)
+    for key in PRESET_VALUES[name]: set_limit(scope, key, "" if scope is not None and limit_own(None, key) else None)
+    set_limit(scope, "limits", name)
+
+
+def text_choice(scope, key, text):
+    """What the file of SCOPE should say once a choice row shows TEXT: None (no line) when the default already says it, else TEXT ('' is none on purpose)."""
+    default = (limit_own(None, key) or "") if scope is not None else ""
+    return None if text == default else text
+
+
+def limit_unavailable(key):
+    """Why the limit KEY has no effect on this desktop, or ''."""
+    c = LIMIT_CONTROLLER.get(key)
+    if CONTROLLERS is None or c is None or c in CONTROLLERS: return ""
+    return f"Your systemd session doesn't manage the {c} controller, so this is ignored (sbx doctor shows the fix)."
+
+
+def limit_subtitle(sub, key, text, preset, exact):
+    """The subtitle of a limit row: SUB, where TEXT comes from when the row can't just show it, then why the limit has no effect here."""
+    if preset: sub = f"{sub} The {preset} preset sets {text}; changing this makes the limits custom."
+    elif not exact: sub = f"{sub} The settings file says {text}; changing this replaces it."
+    off = limit_unavailable(key)
+    return f"{sub} {off}" if off else sub
+
+
 def args_text(scope):
     vals = [strip(l).partition("=")[2].strip() for l in read_lines(scope) if key_of(l) == "args"]
     if not vals and scope is not None: return args_text(None)

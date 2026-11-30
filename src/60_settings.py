@@ -71,6 +71,12 @@ def load_conf(name, ignore=False):
     return cfg, src
 
 
+def preset_limits(name):
+    """What limits=NAME sets on this machine."""
+    share, io = PRESETS[name]
+    return {"memory": f"{share}%", "cpu": f"{max(100, (os.cpu_count() or 1) * share)}%", "io": io}      # cpu: never below one core
+
+
 def effective(name, o):
     """The settings for one program: files, then command-line flags on top."""
     cfg, src = load_conf(name, o.get("ignore_config"))
@@ -79,8 +85,7 @@ def effective(name, o):
     for k in ("env", "setenv", "allow_syscall", "talk", "own"):
         for v in o.get(k, []):
             if v not in cfg[k]: cfg[k].append(v); src[(k, v)] = "flag"
-    share = PRESETS.get(cfg["limits"])
-    if share:
-        for k, v in (("memory", f"{share}%"), ("cpu", f"{max(100, (os.cpu_count() or 1) * share)}%")):      # cpu: never below one core
+    if cfg["limits"] in PRESETS:
+        for k, v in preset_limits(cfg["limits"]).items():
             if not cfg[k]: cfg[k], src[k] = v, f"limits={cfg['limits']}"
     return cfg, src

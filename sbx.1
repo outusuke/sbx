@@ -440,11 +440,14 @@ If your systemd user session does not manage the controller a limit needs, syste
 .B "sbx doctor"
 shows the fix.
 .TP
+.BR \-\-io=low|normal|high
+Disk priority against your other programs, as a systemd IOWeight of 25, 100 or 400 (a number from 1 to 10000 works too). It only matters while programs compete for the disk, and only where the disk uses the BFQ scheduler or the kernel's io cost control.
+Setting:
+.BR io .
+.TP
 .BR \-\-limits=light|balanced|heavy
-Memory and CPU limits sized to this machine: 25, 50 or 75% of its memory and of its cores (never less than one core). Fills in only what
-.B memory
-and
-.B cpu
+Limits sized to this machine: 25, 50 or 75% of its memory and of its cores (never less than one core), and disk priority low, low or normal. Fills in only what
+.BR memory ", " cpu " and " io
 leave unset.
 Setting:
 .BR limits .
@@ -536,7 +539,7 @@ args is a line of command\-line arguments, split like a shell would (quotes work
 any arguments given at start. For example args=\-\-profile work. An unclosed quote is reported and the line ignored.
 .PP
 Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks, linger,
-cpu, limits (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
+cpu, io, limits (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
 .PP
 .B sbx show
 prints the result of all this.

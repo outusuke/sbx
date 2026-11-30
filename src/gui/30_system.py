@@ -492,7 +492,7 @@ def desktop_args(scope, pattern, via="", dry=False):
 
 def load_schema():
     """Ask sbx which switches and secret folders exist, so this window can't drift from the command line."""
-    global GROUPS, SWITCHES, SENSITIVE, LIMIT_PATTERNS, WL_RESTRICTED, SBX_VERSION
+    global GROUPS, SWITCHES, SENSITIVE, LIMIT_PATTERNS, LIMIT_CONTROLLER, PRESET_VALUES, CONTROLLERS, WL_RESTRICTED, SBX_VERSION
     try:
         r = subprocess.run([sbx_cmd(), "schema"], capture_output=True, text=True, timeout=10)
         sch = json.loads(r.stdout)
@@ -504,6 +504,8 @@ def load_schema():
     SENSITIVE = list(sch.get("sensitive", SENSITIVE))
     WL_RESTRICTED = bool(sch.get("wayland_restricted"))
     LIMIT_PATTERNS = {k: sch.get("limits", {}).get(k, v) for k, v in LIMIT_PATTERNS.items()}      # what sbx accepts for a limit
+    PRESET_VALUES, CONTROLLERS = dict(sch.get("presets", {})), sch.get("controllers")
+    LIMIT_CONTROLLER = dict(sch.get("limit_controller", LIMIT_CONTROLLER))
     groups = [(t, [row for row in rows if row[0] in known]) for t, rows in GROUPS]
     missing = [k for k in sch["switches"] if k not in {row[0] for _, rows in groups for row in rows}]
     if missing: groups.append(("Other", [(k, k.replace("_", " ").capitalize(), "Setting from sbx", bool(sch["switches"][k])) for k in missing]))

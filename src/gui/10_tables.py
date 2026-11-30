@@ -70,6 +70,8 @@ SHARE_NAMES = ("Downloads", "Documents", "Pictures", "Music", "Videos")      # t
 SHARE_ALL = ",".join(SHARE_NAMES)
 WL_RESTRICTED = False      # can this desktop restrict Wayland programs (wp_security_context_v1)? Learned from `sbx schema`; wayland_strict is on by default only where it can
 SBX_VERSION = ""          # learned from `sbx schema`, so it is never a second copy of the number in sbx
+PRESET_VALUES = {}        # limits preset -> the memory, cpu and io it sets on this machine; learned from `sbx schema`
+CONTROLLERS = None        # the cgroup controllers your systemd user session manages (None: sbx can't tell); learned from `sbx schema`
 GROUP_INFO = {"What can this program use?": "Changes apply the next time the program starts. Everything else on your computer stays hidden from it."}      # a line under a group's title
 ADVANCED = ("portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
 SWITCHES = {k: (t, s, d) for _, rows in GROUPS for k, t, s, d in rows}
@@ -90,7 +92,10 @@ LISTS = ("whitelist", "read_only")
 LIMIT_ROWS = (("memory", "Memory limit (MB)", "The program can't use more memory than this.", 262144, 256),
               ("cpu", "CPU limit (% of one core)", "100 is one full core, 400 is four.", 6400, 25),
               ("tasks", "Process limit", "Most processes and threads the program may have at once.", 100000, 50))
-LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%"}
+LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "limits": r"light|balanced|heavy", "io": r"low|normal|high|[1-9]\d{0,3}|10000"}
+LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids", "io": "io"}      # replaced by sbx's own table, see load_schema
+PRESET_CHOICES = (("", "Custom"), ("light", "Light"), ("balanced", "Balanced"), ("heavy", "Heavy"))
+IO_CHOICES = (("", "No limit"), ("low", "Low"), ("normal", "Normal"), ("high", "High"))
 HINT_LISTS = ("setenv", "own", "talk")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
 # The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).

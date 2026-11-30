@@ -650,25 +650,34 @@ class Units(unittest.TestCase):
         with mock.patch.object(os, "cpu_count", lambda: 8):
             cfg, src = S["effective"]("app", {})
             self.assertIn("limits=huge", "\n".join(self.warned))
-            self.assertEqual((cfg["memory"], cfg["cpu"]), ("50%", "50%"))
-            self.assertEqual((src["memory"], src["cpu"]), ("limits=balanced", "apps/app.conf"))
+            self.assertEqual((cfg["memory"], cfg["cpu"], cfg["io"]), ("50%", "50%", "low"))
+            self.assertEqual((src["memory"], src["cpu"], src["io"]), ("limits=balanced", "apps/app.conf", "limits=balanced"))
             self.assertEqual(S["effective"]("app", {"limits": "heavy", "memory": "1G"})[0]["memory"], "1G")
             self.assertEqual(S["effective"]("app", {"limits": "heavy"})[0]["memory"], "75%")
+            self.assertEqual(S["effective"]("app", {"limits": "heavy", "io": "high"})[0]["io"], "high")
+            self.assertEqual(S["preset_limits"]("heavy"), {"memory": "75%", "cpu": "600%", "io": "normal"})
             self.assertEqual(S["effective"]("small", {})[0]["cpu"], "200%")
         with mock.patch.object(os, "cpu_count", lambda: 2):
             self.assertEqual(S["effective"]("small", {})[0]["cpu"], "100%")
         self.assertEqual(S["effective"]("app", {"ignore_config": True})[0]["memory"], "")
 
     def test_limits_the_user_session_cannot_enforce_are_named(self):
-        S, cfg = self.S, {"memory": "2G", "cpu": "", "tasks": "64"}
-        for have, want in ((None, []), ({"cpu", "memory", "pids"}, []), ({"cpu", "memory"}, ["tasks"]), (set(), ["memory", "tasks"])):
+        S, cfg = self.S, {"memory": "2G", "cpu": "", "tasks": "64", "io": "low"}
+        for have, want in ((None, []), ({"cpu", "memory", "pids", "io"}, []), ({"cpu", "memory", "pids"}, ["io"]), (set(), ["memory", "tasks", "io"])):
             with mock.patch.dict(S, {"user_controllers": lambda have=have: have}):
                 self.assertEqual(S["unenforced_limits"](cfg), want, have)
 
+    def test_the_schema_tells_the_window_what_the_presets_set_and_what_is_enforced(self):
+        S = self.S
+        with mock.patch.dict(S, {"user_controllers": lambda: {"cpu", "memory"}}):
+            sch = S["schema"]()
+        self.assertEqual((sch["presets"]["light"]["io"], sch["limit_controller"]["io"], sch["controllers"]), ("low", "io", ["cpu", "memory"]))
+        self.assertRegex(sch["limits"]["io"], r"low\|normal\|high")
+
     def test_doctor_says_which_limit_controllers_the_user_session_lacks(self):
         S, which = self.S, shutil.which
-        for have, want in (({"pids"}, r"WARN\s+systemd user session doesn't manage: memory, cpu\n.*Delegate=memory cpu"),
-                           ({"cpu", "memory", "pids"}, r"OK\s+systemd user session manages memory, cpu, pids")):
+        for have, want in (({"pids"}, r"WARN\s+systemd user session doesn't manage: memory, cpu, io\n.*Delegate=memory cpu io"),
+                           ({"cpu", "memory", "pids", "io"}, r"OK\s+systemd user session manages memory, cpu, pids, io")):
             with mock.patch.dict(S, {"user_controllers": lambda have=have: have}), \
                  mock.patch.object(shutil, "which", lambda n: "/usr/bin/systemd-run" if n == "systemd-run" else which(n)), \
                  contextlib.redirect_stdout(io.StringIO()) as out:
@@ -681,7 +690,7 @@ class Units(unittest.TestCase):
         self.assertEqual(o, {"net": False, "memory": "2G", "env": ["A"], "setenv": ["B=c"], "allow_syscall": ["io_uring"], "name": "x"})
         self.assertEqual(rest, ["prog", "-q"])
         self.assertEqual(parse(["--", "clean"])[1], ["clean"])
-        for bad in (["--nope"], ["--memory=lots"], ["--env=1x"], ["--setenv=NOVALUE"], ["--allow-syscall=bpf"], ["--tasks="], ["--limits=huge"]):
+        for bad in (["--nope"], ["--memory=lots"], ["--env=1x"], ["--setenv=NOVALUE"], ["--allow-syscall=bpf"], ["--tasks="], ["--limits=huge"], ["--io=0"]):
             with self.assertRaises(SystemExit, msg=bad), contextlib.redirect_stderr(io.StringIO()): parse(bad)
 
     def test_talk_names_are_checked_the_same_in_the_file_and_on_the_command_line(self):
@@ -4773,6 +4782,57 @@ class Gui(unittest.TestCase):
             with mock.patch.object(G["subprocess"], "run", side_effect=OSError(2, "No such file")):
                 self.assertEqual(G["Win"].command_text(win, "Crash"), "Couldn't run sbx: No such file")
 
+    def test_a_preset_fills_the_limits_in_and_a_manual_edit_turns_it_into_custom_without_losing_the_numbers(self):
+        G = self.G; os.makedirs(G["APPS"], exist_ok=True); app = f"{G['APPS']}/app.conf"
+        G["PRESET_VALUES"].update({"balanced": {"memory": "50%", "cpu": "400%", "io": "low"}, "heavy": {"memory": "75%", "cpu": "600%", "io": "normal"}})
+        G["set_preset"]("app", "balanced")
+        self.assertEqual(open(app).read(), "limits=balanced\n")
+        self.assertEqual((G["limit_shown"]("app", "io"), G["limit_shown"]("app", "cpu")), (("low", "balanced"), ("400%", "balanced")))
+        G["set_limit"]("app", "cpu", "200%")                                                    # a number of its own beats the preset's
+        self.assertEqual(G["limit_shown"]("app", "cpu"), ("200%", ""))
+        G["make_custom"]("app")
+        self.assertEqual(sorted(open(app).read().split()), ["cpu=200%", "io=low", "memory=50%"])      # what the preset set stays, the label goes
+        self.assertEqual(G["preset_in_force"]("app"), "")
+        os.unlink(app)
+        with open(f"{G['CONF']}/default.conf", "w") as f: f.write("limits=heavy\nmemory=2G\n")
+        self.assertEqual((G["preset_in_force"]("app"), G["limit_shown"]("app", "memory")), ("heavy", ("2G", "")))
+        G["set_preset"]("app", "balanced")
+        self.assertEqual(open(app).read(), "memory=\nlimits=balanced\n")                       # empty: cancels the default's 2G so the preset can fill it
+        self.assertEqual(G["limit_shown"]("app", "memory"), ("50%", "balanced"))
+        G["set_preset"]("app", ""); G["set_limit"]("app", "memory", None)
+        G["set_preset"]("app", "heavy"); G["make_custom"]("app")
+        self.assertEqual(G["preset_in_force"]("app"), "")                                       # an empty limits= line cancels the default's preset
+        self.assertEqual(G["preset_in_force"](None), "heavy")
+
+    def test_the_limits_group_builds_and_choosing_a_preset_writes_limits(self):
+        G = self.G; os.makedirs(G["APPS"], exist_ok=True)
+        G["PRESET_VALUES"]["balanced"] = {"memory": "50%", "cpu": "400%", "io": "low"}
+        win = mock.MagicMock()
+        for n in ("preset_row", "limit_row", "io_row"): setattr(win, n, lambda *a, f=getattr(G["Win"], n): f(win, *a))
+        G["Win"].limits_group(win, "app")
+        row = G["Adw"].ComboRow.return_value                                                    # every mocked row is this one object
+        changed = next(c[0][1] for c in row.connect.call_args_list if c[0][0] == "notify::selected")      # the preset row connects first
+        row.get_selected.return_value = [v for v, _ in G["PRESET_CHOICES"]].index("balanced")
+        changed()
+        with open(f"{G['APPS']}/app.conf") as f: self.assertEqual(f.read(), "limits=balanced\n")
+
+    def test_a_choice_row_writes_nothing_when_the_default_already_says_it(self):
+        G = self.G; os.makedirs(G["APPS"], exist_ok=True); choice = G["text_choice"]
+        with open(f"{G['CONF']}/default.conf", "w") as f: f.write("io=low\n")
+        self.assertEqual([choice("app", "io", t) for t in ("low", "", "high")], [None, "", "high"])
+        self.assertEqual([choice(None, "io", t) for t in ("low", "")], ["low", None])
+
+    def test_a_limit_that_needs_a_controller_the_session_lacks_says_so(self):
+        G = self.G
+        with mock.patch.dict(G, {"CONTROLLERS": None}): self.assertEqual(G["limit_unavailable"]("io"), "")
+        with mock.patch.dict(G, {"CONTROLLERS": ["cpu", "memory", "pids"]}):
+            self.assertEqual((G["limit_unavailable"]("memory"), G["limit_unavailable"]("tasks")), ("", ""))
+            self.assertIn("doesn't manage the io controller", G["limit_unavailable"]("io"))
+            sub = G["limit_subtitle"]
+            self.assertTrue(sub("Base.", "io", "low", "", True).startswith("Base. Your systemd session"))
+            self.assertEqual(sub("Base.", "cpu", "400%", "balanced", True), "Base. The balanced preset sets 400%; changing this makes the limits custom.")
+            self.assertEqual(sub("Base.", "cpu", "50%", "", False), "Base. The settings file says 50%; changing this replaces it.")
+
     def test_limits_are_shown_as_mb_percent_and_counts_and_written_the_way_sbx_reads_them(self):
         G = self.G; num = G["limit_number"]
         self.assertEqual([num("memory", t) for t in ("", "512M", "2G", "1T", "1048576K", "1073741824")],
@@ -4811,7 +4871,7 @@ class Gui(unittest.TestCase):
         adw.SpinRow.side_effect = lambda **kw: spins.append(mock.MagicMock(kw=kw)) or spins[-1]
         gtk.Button.side_effect = lambda **kw: btns.append(mock.MagicMock(kw=kw)) or btns[-1]
         for o in (adw.SpinRow, gtk.Button): self.addCleanup(setattr, o, "side_effect", None)
-        changed = mock.MagicMock(); win = types.SimpleNamespace(limit_row=lambda *a: G["Win"].limit_row(win, *a))      # the real rows, on a window that is not a GTK one
+        changed = mock.MagicMock(); win = types.SimpleNamespace(**{n: (lambda *a, f=getattr(G["Win"], n): f(win, *a)) for n in ("preset_row", "limit_row", "io_row")})      # the real rows, on a window that is not a GTK one
         G["Win"].limits_group(win, "app", changed)
         self.assertEqual([m.kw["title"] for m in spins], ["Memory limit (MB)", "CPU limit (% of one core)", "Process limit"])
         mem, cpu, tasks = spins
@@ -4819,7 +4879,7 @@ class Gui(unittest.TestCase):
         self.assertIn("50%", mem.set_subtitle.call_args[0][0])                 # the file says what the row can't show (a share of the memory)...
         self.assertEqual(cpu.set_subtitle.call_args[0][0], "100 is one full core, 400 is four.")      # ...and nothing extra for what it can
         self.assertEqual(cpu.set_value.call_args[0][0], 50)
-        self.assertEqual([b.set_visible.call_args[0][0] for b in btns], [True, True, False])    # undo only where this program's file sets it
+        self.assertEqual([b.set_visible.call_args[0][0] for b in btns], [True, True, False, False])    # undo only where this program's file sets it (the last is the disk priority's)
         handler = lambda row: [c[0][1] for c in row.connect.call_args_list if c[0][0] == "notify::value"][0]
         mem.get_value.return_value = 3072; handler(mem)(None)                  # changing the memory row replaces the 50%
         self.assertEqual(open(f"{G['APPS']}/app.conf").read(), "cpu=50%\nmemory=3G\n"); changed.assert_called_once()
@@ -6035,7 +6095,11 @@ class Isolation(unittest.TestCase):
 
     def test_a_limits_preset_becomes_systemd_run_properties(self):
         r = self.sbx_run("preview", "--limits=balanced", "--memory=1G", "/bin/true")
-        self.assertRegex(r.stdout, r"^systemd-run --user --scope --quiet -pMemoryMax=1G -pCPUQuota=\d+% -- bwrap ")
+        self.assertRegex(r.stdout, r"^systemd-run --user --scope --quiet -pMemoryMax=1G -pCPUQuota=\d+% -pIOWeight=25 -- bwrap ")
+        r = self.sbx_run("preview", "--io=low", "--tasks=9", "/bin/true")
+        self.assertRegex(r.stdout, r"^systemd-run --user --scope --quiet -pTasksMax=9 -pIOWeight=25 -- bwrap ")
+        self.assertIn("-pIOWeight=500 ", self.sbx_run("preview", "--io=500", "/bin/true").stdout)
+        for bad in ("0", "10001", "fast"): self.assertNotEqual(self.sbx_run("preview", f"--io={bad}", "/bin/true").returncode, 0, bad)
         r = self.sbx_run("show", "--limits=light", "firefox")
         self.assertRegex(r.stdout, r"memory\s+= 25%\s+\[limits=light\]")
 

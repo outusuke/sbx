@@ -275,6 +275,7 @@ def build(prog, args, live=False, o=None):
     exe = real if real.startswith(HOME + "/") or path.startswith(HOME + "/") else path
     if live: hint_args(args, cwd, shared)
     limits = [f"-p{p}={cfg[k]}" for k, p in (("memory", "MemoryMax"), ("tasks", "TasksMax"), ("cpu", "CPUQuota")) if cfg[k]]
+    if cfg["io"]: limits.append(f"-pIOWeight={IO_WEIGHT.get(cfg['io'], cfg['io'])}")
     if limits: state["prefix"] = ["systemd-run", "--user", "--scope", "--quiet"] + limits + ["--"]
     if priv: state["wrap"] = net_wrap(wrapfiles, cfg["linger"])
     return name, a + ["--chdir", cwd or HOME, "--"] + ([loader] if loader else []) + [exe] + shlex.split(cfg["args"]) + args, state

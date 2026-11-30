@@ -946,12 +946,12 @@ def doctor():
             if r.returncode: pr = (r.stderr.strip().splitlines() or ["failed"])[-1][:160]
         row("WARN" if pr else "OK", "pasta can set up a network" if not pr else "pasta cannot set up a network: " + pr, "only needed for net_private=1" if pr else "")
     sd = shutil.which("systemd-run")
-    row("OK" if sd else "WARN", "systemd-run", "" if sd else "only needed for memory/tasks/cpu limits")
+    row("OK" if sd else "WARN", "systemd-run", "" if sd else "only needed for memory/tasks/cpu/io limits")
     have = user_controllers()
     if sd and have is not None:
         lack = [c for c in LIMIT_CONTROLLER.values() if c not in have]
         if lack: row("WARN", f"systemd user session doesn't manage: {', '.join(lack)}",
-                     f"only needed for memory/tasks/cpu limits, which are ignored without it: sudo systemctl edit user@.service, add [Service] and Delegate={' '.join(lack)}, then log in again")
+                     f"only needed for memory/tasks/cpu/io limits, which are ignored without it: sudo systemctl edit user@.service, add [Service] and Delegate={' '.join(lack)}, then log in again")
         else: row("OK", f"systemd user session manages {', '.join(LIMIT_CONTROLLER.values())}")
     wp = wayland_path()
     if wp: row("OK" if wl_supported(wp) else "WARN", f"Wayland socket {wp}",

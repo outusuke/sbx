@@ -115,7 +115,7 @@ def run(prog, args, opts):
     except BaseException:
         undo_exec_bit(prog, restore); raise
     if st["prefix"] and not shutil.which("systemd-run"):
-        teardown(st); undo_exec_bit(prog, restore); die(f"memory/tasks/cpu limits need systemd-run: {install_hint('systemd')}")
+        teardown(st); undo_exec_bit(prog, restore); die(f"memory/tasks/cpu/io limits need systemd-run: {install_hint('systemd')}")
     os.makedirs(f"{HOMES}/{name}", mode=0o700, exist_ok=True)
     cfg, _ = effective(name, opts)
     off = unenforced_limits(cfg)

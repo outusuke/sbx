@@ -85,11 +85,12 @@ LISTS = ("whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "ow
 # gtk_portal is a value too: auto (or no line), 1 or 0. With portals=1 it decides whether GTK_USE_PORTAL=1 is set: auto sets it, except
 # when the host's cursor size is 0 (the one confirmed GTK crash); 1 and 0 force it on or off.
 LIMITS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%", "gtk_portal": r"auto|0|1", "linger": r"\d+|forever", "limits": r"light|balanced|heavy",
-          "share_dirs": _SHARE_ONE + r"(?:\s*,\s*" + _SHARE_ONE + ")*", "args": r"[^\n]*"}
-# limits=NAME: memory and cpu as this percent of the machine, wherever they are not set.
-PRESETS = {"light": 25, "balanced": 50, "heavy": 75}
+          "io": r"low|normal|high|[1-9]\d{0,3}|10000",           "share_dirs": _SHARE_ONE + r"(?:\s*,\s*" + _SHARE_ONE + ")*", "args": r"[^\n]*"}
+# limits=NAME: memory and cpu as this percent of the machine, plus an io priority, wherever those are not set.
+PRESETS = {"light": (25, "low"), "balanced": (50, "low"), "heavy": (75, "normal")}
+IO_WEIGHT = {"low": 25, "normal": 100, "high": 400}      # systemd's IOWeight, whose default is 100
 # systemd-run accepts a limit and ignores it when your user session does not manage that controller.
-LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids"}
+LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids", "io": "io"}
 # Folders in your home that hold secrets. Sharing one (or a folder around one) needs allow_sensitive=1 / --allow-sensitive.
 SENSITIVE = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials", ".password-store", ".config/gcloud",
              ".config/gh", ".config/rclone", ".local/share/keyrings", ".mozilla", ".thunderbird", ".config/google-chrome",
@@ -1282,6 +1283,12 @@ def load_conf(name, ignore=False):
     return cfg, src
 
 
+def preset_limits(name):
+    """What limits=NAME sets on this machine."""
+    share, io = PRESETS[name]
+    return {"memory": f"{share}%", "cpu": f"{max(100, (os.cpu_count() or 1) * share)}%", "io": io}      # cpu: never below one core
+
+
 def effective(name, o):
     """The settings for one program: files, then command-line flags on top."""
     cfg, src = load_conf(name, o.get("ignore_config"))
@@ -1290,9 +1297,8 @@ def effective(name, o):
     for k in ("env", "setenv", "allow_syscall", "talk", "own"):
         for v in o.get(k, []):
             if v not in cfg[k]: cfg[k].append(v); src[(k, v)] = "flag"
-    share = PRESETS.get(cfg["limits"])
-    if share:
-        for k, v in (("memory", f"{share}%"), ("cpu", f"{max(100, (os.cpu_count() or 1) * share)}%")):      # cpu: never below one core
+    if cfg["limits"] in PRESETS:
+        for k, v in preset_limits(cfg["limits"]).items():
             if not cfg[k]: cfg[k], src[k] = v, f"limits={cfg['limits']}"
     return cfg, src
 
@@ -2142,6 +2148,7 @@ def build(prog, args, live=False, o=None):
     exe = real if real.startswith(HOME + "/") or path.startswith(HOME + "/") else path
     if live: hint_args(args, cwd, shared)
     limits = [f"-p{p}={cfg[k]}" for k, p in (("memory", "MemoryMax"), ("tasks", "TasksMax"), ("cpu", "CPUQuota")) if cfg[k]]
+    if cfg["io"]: limits.append(f"-pIOWeight={IO_WEIGHT.get(cfg['io'], cfg['io'])}")
     if limits: state["prefix"] = ["systemd-run", "--user", "--scope", "--quiet"] + limits + ["--"]
     if priv: state["wrap"] = net_wrap(wrapfiles, cfg["linger"])
     return name, a + ["--chdir", cwd or HOME, "--"] + ([loader] if loader else []) + [exe] + shlex.split(cfg["args"]) + args, state
@@ -2437,7 +2444,7 @@ def run(prog, args, opts):
     except BaseException:
         undo_exec_bit(prog, restore); raise
     if st["prefix"] and not shutil.which("systemd-run"):
-        teardown(st); undo_exec_bit(prog, restore); die(f"memory/tasks/cpu limits need systemd-run: {install_hint('systemd')}")
+        teardown(st); undo_exec_bit(prog, restore); die(f"memory/tasks/cpu/io limits need systemd-run: {install_hint('systemd')}")
     os.makedirs(f"{HOMES}/{name}", mode=0o700, exist_ok=True)
     cfg, _ = effective(name, opts)
     off = unenforced_limits(cfg)
@@ -2502,7 +2509,7 @@ FLAGS = {"--net=none": ("net", False), "--net-private": ("net_private", True), "
          **{"--" + k.replace("_", "-"): (k, True) for k in (*PORTAL_EXTRA, *PORTAL_DEFAULT_ON, "portal_file_transfer")},
          **{"--no-" + k.replace("_", "-"): (k, False) for k in (*PORTAL_TOGGLES, *PORTAL_DEFAULT_ON, "portal_file_transfer")}}
 VALUE_FLAGS = {"--whitelist": "whitelist", "--read-only": "read_only", "--env": "env", "--setenv": "setenv",
-               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--limits": "limits", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
+               "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--limits": "limits", "--io": "io", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
                "--loader": "loader", "--app-id": "app_id"}
 APP_ID = r"[A-Za-z0-9._+-]{1,255}"       # what a desktop file name (without .desktop) may hold; a window id for the compositor
 COMMANDS = ("preview", "show", "doctor", "clean", "reset", "link", "desktop", "open", "schema", "list", "stop", "rebind", "export", "import", "install", "uninstall")
@@ -2562,7 +2569,8 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "  --own=NAME             let the program own this session-bus name, e.g. org.mozilla.firefox.* (xdg-dbus-proxy); it can talk to it too\n"
          "  --bluetooth --battery --avahi   Bluetooth (org.bluez), battery and power state (UPower), network service discovery (Avahi): through the system bus (xdg-dbus-proxy)\n"
          "  --memory=2G --tasks=512 --cpu=200%   limits (systemd-run --user)\n"
-         "  --limits=light|balanced|heavy   memory and cpu at 25, 50 or 75% of this machine, where --memory and --cpu aren't set\n"
+         "  --io=low|normal|high   disk priority against your other programs (or a systemd IOWeight, 1 to 10000)\n"
+         "  --limits=light|balanced|heavy   memory and cpu at 25, 50 or 75% of this machine and a disk priority, where --memory, --cpu and --io aren't set\n"
          "  --linger=SECONDS       end what the program leaves behind after it exits after this long (default: never; the sandbox ends with its last process or sbx stop)\n"
          "  --gtk-portal=auto|1|0  tell GTK programs to use the file chooser portal (with --portals): auto does, except where the host's cursor size is 0\n"
          "  --name=NAME            use another private home and settings name than the program's\n"
@@ -2619,6 +2627,8 @@ def schema():
     """What sbx-gui needs to know, so the two can't drift apart."""
     return {"version": VERSION, "switches": SCALARS, "lists": list(LISTS), "limits": {k: v for k, v in LIMITS.items()},
             "sensitive": SENSITIVE, "outside": list(OUTSIDE), "syscalls": sorted(EXTRA_SYSCALLS) + ["io_uring"],
+            "presets": {k: preset_limits(k) for k in PRESETS}, "limit_controller": LIMIT_CONTROLLER,
+            "controllers": None if user_controllers() is None else sorted(user_controllers()),
             "wayland_restricted": bool(wayland_path() and wl_supported(wayland_path()))}      # can this desktop restrict Wayland programs?
 
 
@@ -3567,12 +3577,12 @@ def doctor():
             if r.returncode: pr = (r.stderr.strip().splitlines() or ["failed"])[-1][:160]
         row("WARN" if pr else "OK", "pasta can set up a network" if not pr else "pasta cannot set up a network: " + pr, "only needed for net_private=1" if pr else "")
     sd = shutil.which("systemd-run")
-    row("OK" if sd else "WARN", "systemd-run", "" if sd else "only needed for memory/tasks/cpu limits")
+    row("OK" if sd else "WARN", "systemd-run", "" if sd else "only needed for memory/tasks/cpu/io limits")
     have = user_controllers()
     if sd and have is not None:
         lack = [c for c in LIMIT_CONTROLLER.values() if c not in have]
         if lack: row("WARN", f"systemd user session doesn't manage: {', '.join(lack)}",
-                     f"only needed for memory/tasks/cpu limits, which are ignored without it: sudo systemctl edit user@.service, add [Service] and Delegate={' '.join(lack)}, then log in again")
+                     f"only needed for memory/tasks/cpu/io limits, which are ignored without it: sudo systemctl edit user@.service, add [Service] and Delegate={' '.join(lack)}, then log in again")
         else: row("OK", f"systemd user session manages {', '.join(LIMIT_CONTROLLER.values())}")
     wp = wayland_path()
     if wp: row("OK" if wl_supported(wp) else "WARN", f"Wayland socket {wp}",

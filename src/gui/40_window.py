@@ -709,43 +709,108 @@ class Win(Adw.ApplicationWindow):
         return row
 
     def limits_group(self, scope, on_change=None):
-        """ajail's Resource limits: how much memory, CPU and how many processes the program may use. Written as memory=, cpu= and tasks= lines."""
+        """Resource limits: a preset, then how much memory, CPU and disk priority and how many processes the program may use. Written as limits=, memory=, cpu=, io= and tasks= lines."""
         g = Adw.PreferencesGroup(title="Resource limits",
                                  description="0 means no limit. Keeps one program from using all your memory or CPU. Needs systemd (systemd-run --user): "
                                              "without it sbx won't start a program that has a limit.")
-        for key, title, sub, upper, step in LIMIT_ROWS: g.add(self.limit_row(scope, key, title, sub, upper, step, on_change))
+        shows = []
+        g.add(self.preset_row(scope, shows, on_change))
+        for key, title, sub, upper, step in LIMIT_ROWS: g.add(self.limit_row(scope, key, title, sub, upper, step, on_change, shows))
+        g.add(self.io_row(scope, on_change, shows))
         return g
 
-    def limit_row(self, scope, key, title, sub, upper, step, on_change=None):
+    def preset_row(self, scope, shows, on_change=None):
+        """The preset that sizes the limits to this machine. Changing a limit by hand turns it into Custom."""
+        row = Adw.ComboRow(title="Preset", subtitle="Sizes the limits below to this machine. Changing one of them makes this Custom.",
+                           model=Gtk.StringList.new([t for _, t in PRESET_CHOICES]), use_markup=False)
+        names = [v for v, _ in PRESET_CHOICES]
+        busy = [False]
+
+        def show():
+            busy[0] = True
+            row.set_selected(names.index(preset_in_force(scope)) if preset_in_force(scope) in names else 0)
+            busy[0] = False
+
+        def changed(*_):
+            if busy[0]: return
+            set_preset(scope, names[row.get_selected()])
+            for s in shows: s()
+            if on_change: on_change()
+        row.connect("notify::selected", changed)
+        shows.append(show)
+        show()
+        return row
+
+    def io_row(self, scope, on_change=None, shows=None):
+        """Disk priority. A number in the settings file (io=500) isn't one of the choices: it is left alone until this is changed."""
+        sub = "How the program's disk use ranks against your other programs while they compete for the disk."
+        shows = [] if shows is None else shows
+        row = Adw.ComboRow(title="Disk priority", subtitle=sub, model=Gtk.StringList.new([t for _, t in IO_CHOICES]), use_markup=False)
+        undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
+        row.add_suffix(undo)
+        values = [v for v, _ in IO_CHOICES]
+        busy = [False]
+
+        def show():
+            text, preset = limit_shown(scope, "io")
+            busy[0] = True
+            row.set_selected(values.index(text) if text in values else 0)
+            busy[0] = False
+            row.set_subtitle(limit_subtitle(sub, "io", text, preset, text in values))
+            row.set_sensitive(not limit_unavailable("io"))
+            undo.set_visible(limit_own(scope, "io") is not None)
+
+        def changed(*_):
+            if busy[0]: return
+            make_custom(scope)
+            set_limit(scope, "io", text_choice(scope, "io", values[row.get_selected()]))
+            for s in shows: s()
+            if on_change: on_change()
+
+        def reset(*_):
+            set_limit(scope, "io", None)
+            for s in shows: s()
+            if on_change: on_change()
+        row.connect("notify::selected", changed)
+        undo.connect("clicked", reset)
+        shows.append(show)
+        show()
+        return row
+
+    def limit_row(self, scope, key, title, sub, upper, step, on_change=None, shows=None):
         """One limit as a spin row with an undo button (shown while this program's own file sets it). A value the row can't show exactly,
         like memory=50%, is left alone until the row is changed; its subtitle says what the file contains."""
         row = Adw.SpinRow(title=title, subtitle=sub, use_markup=False,
                           adjustment=Gtk.Adjustment(value=0, lower=0, upper=upper, step_increment=step, page_increment=step * 10))
         undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
         row.add_suffix(undo)
+        shows = [] if shows is None else shows
         busy = [False]
 
         def show():
-            text = limit_text(scope, key)
+            text, preset = limit_shown(scope, key)
             n, exact = limit_number(key, text)
             busy[0] = True
             row.set_value(min(n, upper))
             busy[0] = False
-            row.set_subtitle(sub if exact and n <= upper else f"{sub} The settings file says {text}; changing this replaces it.")
+            row.set_subtitle(limit_subtitle(sub, key, text, preset, exact and n <= upper))
+            row.set_sensitive(not limit_unavailable(key))
             undo.set_visible(limit_own(scope, key) is not None)
 
         def changed(*_):
             if busy[0]: return
+            make_custom(scope)
             set_limit(scope, key, limit_choice(scope, key, int(row.get_value())))
-            show()
+            for s in shows: s()
             if on_change: on_change()
 
         def reset(*_):
             set_limit(scope, key, None)
-            show()
+            for s in shows: s()
             if on_change: on_change()
         row.connect("notify::value", changed)
         undo.connect("clicked", reset)
+        shows.append(show)
         show()
         return row
 
