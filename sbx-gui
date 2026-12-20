@@ -1098,14 +1098,25 @@ def in_path(name):
     return which_program(name) is not None
 
 
+def installed_image(name):
+    """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
+    try:
+        with open(f"{INSTALLED}/{name}") as f: lines = f.read().splitlines()
+    except OSError:
+        return None
+    img = next((l[6:] for l in lines[1:] if l.startswith("image=")), None)
+    return img if img and img.startswith("/") and os.path.isfile(img) else None
+
+
 def installed_launcher(name):
-    """The launcher file `sbx install` recorded for NAME (a file without the execute bit; sbx sets it for the run), or None."""
+    """The launcher file `sbx install` recorded for NAME (a file without the execute bit; sbx sets it for the run), or None.
+    A compressed install counts while its image is there: sbx mounts it when the program starts."""
     if not NAME_RE.match(name): return None
     try:
         with open(f"{INSTALLED}/{name}") as f: p = f.readline().strip()
     except OSError:
         return None
-    return p if p.startswith("/") and os.path.isfile(p) else None
+    return p if p.startswith("/") and (os.path.isfile(p) or installed_image(name)) else None
 
 
 INSTALLED_NOTE = "Added by sbx install: the program’s own files. Remove only if it still starts."

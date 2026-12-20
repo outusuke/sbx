@@ -4659,6 +4659,15 @@ class Gui(unittest.TestCase):
             self.assertIn("not in your PATH", G["start_command"]("g-diffuser")[1])                                 # file gone: nothing to start
         self.assertIsNone(G["installed_launcher"]("../x"))
 
+    def test_the_window_starts_a_compressed_install_that_is_not_mounted_now(self):
+        G = self.G; h = G["HOME"]; cli = G["sbx_cmd"](); launcher = f"{h}/Apps/foo/AppRun"; img = f"{h}/Apps/.images/foo.sqfs"
+        os.makedirs(f"{h}/Apps/foo"); os.makedirs(f"{h}/Apps/.images"); os.makedirs(G["INSTALLED"])
+        with open(img, "wb") as f: f.write(b"hsqs")
+        with open(f"{G['INSTALLED']}/foo", "w") as f: f.write(f"{launcher}\n1:2\nimage={img}\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{h}/bin"}):
+            self.assertEqual(G["start_command"]("foo"), ([cli, "--name=foo", launcher], None), "sbx mounts the image when it starts")
+            os.unlink(img); self.assertIn("not in your PATH", G["start_command"]("foo")[1])
+
     def test_the_window_shows_two_programs_that_share_a_name_and_starts_either(self):
         G = self.G; h = G["HOME"]; cli = G["sbx_cmd"]()
         launcher = f"{h}/Apps/firefox/firefox"; os.makedirs(os.path.dirname(launcher)); os.makedirs(G["INSTALLED"])
