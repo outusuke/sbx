@@ -2972,8 +2972,7 @@ class Install(unittest.TestCase):
         self.S["warn"] = self.warned.append
         self.S["ask_about_same_name"] = lambda n, o: True                                              # (the real ones may open a dialog)
         self.S["ask_to_install"] = lambda n, s, d: True
-        self.real_image_tools, self.real_ask_to_compress = self.S["image_tools"], self.S["ask_to_compress"]
-        self.S["ask_to_compress"] = lambda n: False                                                    # (a dialog on a desktop)
+        self.real_image_tools = self.S["image_tools"]
         self.S["ask_to_rename"] = lambda n, alt: None                                                  # nothing can ask: tests that want a rename set their own
         self.dl = f"{self.tmp}/dl"; os.makedirs(self.dl)
 
@@ -3129,36 +3128,33 @@ class Install(unittest.TestCase):
         S["image_tools"] = lambda: ["squashfuse (sudo apt install squashfuse)"]
         code, _, err = self.call("cmd_install", self.appimage(), "--compressed"); self.assertEqual(code, 1); self.assertIn("compressed install needs", err)
 
-    def test_the_file_manager_offers_to_keep_an_appimage_compressed(self):
-        h, S = self.home, self.S; ai = self.appimage(); asked = []
-        S["ask_to_compress"] = lambda n: asked.append(n) or True
-        S["image_tools"] = lambda: ["squashfuse (sudo apt install squashfuse)"]
-        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertEqual(asked, [], "not offered where it can't work")
-        self.assertTrue(os.path.isfile(f"{h}/Apps/foo/AppRun")); self.assertIsNone(S["installed_image"]("foo"))
+    def test_the_compressed_default_decides_for_installs(self):
+        h, S = self.home, self.S; ai = self.appimage()
+        S["ask_without_terminal"] = lambda *a: self.fail("nothing is asked about compressing")
+        S["image_tools"] = lambda: []; S["compressed_by_default"] = lambda: False
+        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertIsNone(S["installed_image"]("foo"))
         self.call("cmd_uninstall", "--yes", "foo")
-        _, tar = self.program(); self.assertIsNone(self.call("cmd_install", tar)[0]); self.assertEqual(asked, [], "only AppImages")
-        self.call("cmd_uninstall", "--yes", "anki")
+        S["compressed_by_default"] = lambda: True
+        self.assertIsNone(self.call("cmd_install", ai, "--unpacked")[0]); self.assertIsNone(S["installed_image"]("foo"), "--unpacked wins")
+        self.call("cmd_uninstall", "--yes", "foo")
         self.fuse_or_skip(); S["image_tools"] = self.real_image_tools
         self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
-        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertEqual(asked, ["foo"])
-        self.assertTrue(S["installed_image"]("foo"))
-        self.call("cmd_uninstall", "--yes", "foo"); self.assertIsNone(self.call("cmd_install", ai, "--yes")[0])
-        self.assertEqual(asked, ["foo"], "--yes never asks"); self.assertIsNone(S["installed_image"]("foo"))
+        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertTrue(S["installed_image"]("foo"))
 
     def test_updating_an_appimage_keeps_how_it_was_installed(self):
         self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
         self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
         self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
-        os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True; S["ask_to_compress"] = lambda n: self.fail("an update does not ask again")
+        os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True
         code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
 
-    def test_the_compress_question_says_what_the_buttons_do(self):
-        S = self.S; seen = []; S["ask_to_compress"] = self.real_ask_to_compress
-        S["ask_without_terminal"] = lambda q, t, ok, no="Cancel": seen.append((q, ok, no)) or False
-        self.assertIs(S["ask_to_compress"]("foo"), False); self.assertEqual(seen[0][1:], ("Keep compressed", "Unpack it")); self.assertIn("outside the sandbox", seen[0][0])
-        S["ask_without_terminal"] = lambda *a: None; self.assertIs(S["ask_to_compress"]("foo"), False)
-        S["ask_without_terminal"] = lambda *a: True; self.assertIs(S["ask_to_compress"]("foo"), True)
+    def test_the_question_dialog_is_titled_with_the_program(self):
+        S = self.S; seen = []
+        with mock.patch.dict(S, {"shutil": types.SimpleNamespace(**{**vars(shutil), "which": lambda n: "/x/" + n if n == "zenity" else None}),
+                                 "subprocess": types.SimpleNamespace(**{**vars(subprocess), "run": lambda cmd, **k: seen.append(cmd) or types.SimpleNamespace(returncode=0)})}):
+            self.assertTrue(S["ask_without_terminal"]("text", "Install foo?", "Install"))
+        self.assertIn("--title=Install foo?", seen[0]); self.assertIn("--ok-label=Install", seen[0])
 
     def test_open_with_offers_appimages_to_run_and_install(self):
         for k in ("INSTALLER_MIMES", "OPENER_LISTED"):
