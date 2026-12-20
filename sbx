@@ -3922,11 +3922,11 @@ def ask_about_conf(name, conf, dest):
     return "add"
 
 
-def ask_without_terminal(q, title, ok):
+def ask_without_terminal(q, title, ok, no="Cancel"):
     """A yes/no question where there is no terminal (the file manager's Install in sbx): zenity, kdialog, or a notification with a button
     (notify-send --action). True = yes, False = no or closed, None = nothing here can ask."""
-    for cmd in (["zenity", "--question", "--title=sbx", "--text=" + q, "--ok-label=" + ok, "--cancel-label=Cancel"],
-                ["kdialog", "--yesno", q, "--title", "sbx", "--yes-label", ok, "--no-label", "Cancel"]):
+    for cmd in (["zenity", "--question", "--title=sbx", "--text=" + q, "--ok-label=" + ok, "--cancel-label=" + no],
+                ["kdialog", "--yesno", q, "--title", "sbx", "--yes-label", ok, "--no-label", no]):
         if shutil.which(cmd[0]):
             try: return subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=300).returncode == 0
             except (OSError, subprocess.TimeoutExpired): return False
@@ -3957,9 +3957,17 @@ def ask_about_same_name(name, other):
 def ask_to_install(name, src, dest):
     """The question before a normal install started from the file manager (on a terminal you typed the command, so nothing is asked).
     True = install. Where nothing can ask, it installs, as before."""
-    q = f"Move {tilde(src)} to {tilde(dest)} and start it only through sbx (an app menu entry is added)?"
+    q = f"{'Unpack' if appimage_kind(src) else 'Move'} {tilde(src)} to {tilde(dest)} and start it only through sbx (an app menu entry is added)?"
     got = ask_without_terminal(q, f"Install {name}?", "Install")
     return True if got is None else got
+
+
+def ask_to_compress(name):
+    """From the file manager, an AppImage can stay compressed (experimental). True = keep it compressed, False = unpack it, also when the dialog is closed
+    or nothing can ask."""
+    q = (f"Save disk space? {name} can stay in its compressed image, mounted while it runs. The computer reads that image outside the sandbox, "
+         "so choose this only for programs you trust. (Experimental)")
+    return bool(ask_without_terminal(q, f"Install {name}", "Keep compressed", "Unpack it"))
 
 
 def ask_to_replace(name, dest):
@@ -4091,6 +4099,10 @@ def cmd_install(a):
         if not ask_about_same_name(name, other): die("nothing installed", 0)
     elif not yes and not replace and not (sys.stdin.isatty() and sys.stderr.isatty()):   # from the file manager nobody typed the command: ask once
         if not ask_to_install(name, src, dest): die("nothing installed", 0)
+    if appimage and not compressed:
+        if replace: compressed = bool(installed_image(name))                   # an update keeps how it was installed
+        elif not yes and not (sys.stdin.isatty() and sys.stderr.isatty()) and not image_tools(): compressed = ask_to_compress(name)
+        if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
     conf = f"{CONF}/apps/{name}.conf"
     fix = None
     if os.path.exists(conf) and not conf_shares(conf, dest):
