@@ -783,7 +783,7 @@ def missing_file_hint(text):
             "(sbx-gui: Start in the program's own folder). That only works from a folder of its own, not Downloads or your home")
 
 
-def cmd_open(a, name=None, extra=()):
+def cmd_open(a, name=None, extra=(), args=()):
     """sbx open FILE: what 'Open with' calls. A program with no settings of its own gets game controllers and the usual defaults.
     Its own folder is not shared unless folder=1 says so; a program that dies on a missing file is told so (see missing_file_hint).
     A program with a settings file gets exactly that file."""
@@ -802,7 +802,7 @@ def cmd_open(a, name=None, extra=()):
     me = os.path.realpath(sys.argv[0]) if os.path.isfile(sys.argv[0]) else shutil.which("sbx")
     if not me: notify("sbx not found"); sys.exit(1)
     err, t0 = tempfile.TemporaryFile(), time.monotonic()
-    rc = subprocess.run([sys.executable, me, *flags, f], stderr=err, env={**os.environ, "SBX_NO_POPUP": "1"}).returncode   # we show the popup, with the reason
+    rc = subprocess.run([sys.executable, me, *flags, f, *args], stderr=err, env={**os.environ, "SBX_NO_POPUP": "1"}).returncode   # we show the popup, with the reason
     err.seek(0)
     text = err.read().decode(errors="replace")
     sys.stderr.write(text)

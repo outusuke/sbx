@@ -2,6 +2,13 @@
 #| Layer rule: this fragment may use names from lower-numbered fragments (and its own) only; build.py enforces it.
 
 # ---------------------------------------------------------------- compressed installs
+COMPRESS_FLAG = f"{CONF}/compressed-installs"
+
+
+def compressed_by_default():
+    return os.path.exists(COMPRESS_FLAG)
+
+
 def image_tools():
     """What a compressed install needs and this computer lacks, as short phrases."""
     out = []

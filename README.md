@@ -75,6 +75,8 @@ sbx link NAME       typing NAME starts it through sbx
 sbx open FILE       run a downloaded program ("Open with"); an AppImage runs once and its unpacked copy is deleted afterwards
 sbx install SRC     move a program (folder, archive or AppImage) to ~/Apps/NAME, menu entry through sbx (--link: terminal command)
 sbx uninstall NAME  remove a program made by sbx install (--trash: its folder goes to the Trash)
+sbx appimage on     advanced, opt-in: every AppImage you run starts in sbx, like "Run in sbx" (system-wide binfmt handler, one admin prompt; off undoes it)
+sbx appimage compressed on  experimental: AppImages you install stay compressed by default (--unpacked for one that shouldn't)
 ```
 
 Options go before the program name.

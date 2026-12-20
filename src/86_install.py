@@ -267,22 +267,23 @@ def ensure_appdir(conf, dest):
 
 
 def cmd_install(a):
-    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
+    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed|--unpacked] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
     it by path outside the sandbox fails, and sbx sets the bit just for its own run); an app-menu entry starts it through sbx. --link also makes
     NAME start it in a terminal (a link in ~/.local/bin, as sbx link does); nothing is put in your PATH without it.
     The program's folder is shared read-only (a settings file, read_only=...). Data goes to its private home, as for any program."""
-    launcher, rest, i, want_link, popup, yes, compressed = None, [], 0, False, False, False, False
+    launcher, rest, i, want_link, popup, yes, compressed, unpacked = None, [], 0, False, False, False, False, False
     while i < len(a):
         if a[i] == "--link": want_link = True; i += 1
         elif a[i] == "--notify": popup = True; i += 1
         elif a[i] == "--yes": yes = True; i += 1
         elif a[i] == "--compressed": compressed = True; i += 1
+        elif a[i] == "--unpacked": unpacked = True; i += 1
         elif a[i] == "--launcher":
             if i + 1 >= len(a): die("--launcher needs a path")
             launcher = a[i + 1]; i += 2
-        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
+        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed|--unpacked] [--yes]")
         else: rest.append(a[i]); i += 1
-    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
+    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed|--unpacked] [--yes]")
     if popup: return install_with_popup([x for x in a if x != "--notify"], rest[0])
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     if os.geteuid() == 0: die("refusing to run as root")
@@ -290,6 +291,7 @@ def cmd_install(a):
     if not os.path.exists(src): die(f"{rest[0]} not found")
     appimage = appimage_kind(src) if os.path.isfile(src) else None
     if appimage == "1": die("type 1 AppImages are not supported")
+    if compressed and unpacked: die("--compressed and --unpacked exclude each other")
     if compressed and not appimage: die("--compressed works with an AppImage only")
     if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
     if appimage and not compressed and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
@@ -340,7 +342,8 @@ def cmd_install(a):
         if not ask_to_install(name, src, dest): die("nothing installed", 0)
     if appimage and not compressed:
         if replace: compressed = bool(installed_image(name))                   # an update keeps how it was installed
-        elif not yes and not (sys.stdin.isatty() and sys.stderr.isatty()) and not image_tools(): compressed = ask_to_compress(name)
+        elif compressed_by_default() and not unpacked and not image_tools(): compressed = True
+        elif not yes and not unpacked and not (sys.stdin.isatty() and sys.stderr.isatty()) and not image_tools(): compressed = ask_to_compress(name)
         if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
     conf = f"{CONF}/apps/{name}.conf"
     fix = None

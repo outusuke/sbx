@@ -2,7 +2,7 @@
 #| Layer rule: this fragment may use names from lower-numbered fragments (and its own) only; build.py enforces it.
 
 # ---------------------------------------------------------------- run once
-def run_appimage_once(f):
+def run_appimage_once(f, args=()):
     """sbx open FILE.AppImage: nothing is installed. The unpacked folder lives in ~/.cache/sbx and goes away when the program ends."""
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     if os.geteuid() == 0: die("refusing to run as root")
@@ -19,7 +19,7 @@ def run_appimage_once(f):
         if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
         bad = link_escapes(root)
         if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, root)}); not running it")
-        cmd_open([f"{root}/AppRun"], name=name, extra=(f"--name={name}", f"--read-only={root}", f"--setenv=APPDIR={root}"))
+        cmd_open([f"{root}/AppRun"], name=name, extra=(f"--name={name}", f"--read-only={root}", f"--setenv=APPDIR={root}"), args=args)
     finally:
         for d, dirs, files in os.walk(tmp):
             try: os.chmod(d, 0o700)

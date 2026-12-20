@@ -2479,6 +2479,43 @@ class Units(unittest.TestCase):
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["cmd_opener"](False)
         self.assertTrue(os.path.exists(dest))
 
+    def test_appimage_handler(self):
+        S = self.S
+        rule = S["binfmt_rule"]("/usr/local/bin/sbx-appimage")
+        self.assertRegex(rule, r"^:sbx-appimage:M::\\x7fELF(\\x00){4}AI\\x02:(\\xff){4}(\\x00){4}(\\xff){3}:/usr/local/bin/sbx-appimage:$")
+        d = f"{self.tmp}/binfmt"; os.makedirs(d)
+        for n, t in (("register", ""), ("status", "enabled\n"), ("sbx-appimage", "enabled\n"), ("python3.12", "enabled\ninterpreter /usr/bin/python3.12\nmagic 6f0d0d0a\n"),
+                     ("AppImageLauncher", "enabled\n"), ("other", "enabled\nmagic 7f454c4600000000414902\n")):
+            with open(f"{d}/{n}", "w") as f: f.write(t)
+        with mock.patch.dict(S, {"BINFMT_DIR": d}):
+            self.assertEqual(S["other_appimage_handlers"](), ["AppImageLauncher", "other"])
+            self.assertTrue(S["appimage_on"]())
+        with mock.patch.dict(S, {"BINFMT_DIR": f"{self.tmp}/none"}): self.assertFalse(S["appimage_on"]())
+
+    def test_appimage_start_passes_the_arguments_on(self):
+        S = self.S
+        img = f"{self.tmp}/Foo-1.AppImage"
+        with open(img, "wb") as f: f.write(b"\x7fELF" + b"\0" * 4 + b"AI\x02" + b"\0" * 60)
+        with mock.patch.dict(S, {"run_appimage_once": mock.Mock()}):
+            S["appimage_start"]([img, "--x", "y"]); S["run_appimage_once"].assert_called_once_with(img, ["--x", "y"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["appimage_start"]([f"{self.tmp}/missing"])
+
+    def test_appimage_is_documented_and_completed(self):
+        with open(f"{HERE}/sbx.1") as f: man = f.read()
+        with open(f"{HERE}/README.md") as f: readme = f.read()
+        self.assertIn("sbx appimage", man); self.assertIn("sbx appimage", readme); self.assertIn("sbx appimage", self.S["USAGE"]); self.assertIn("appimage", self.S["COMMANDS"])
+
+    def test_compressed_by_default(self):
+        S = self.S
+        flag = f"{self.tmp}/conf/compressed-installs"
+        with mock.patch.dict(S, {"COMPRESS_FLAG": flag, "CONF": f"{self.tmp}/conf"}):
+            with mock.patch.dict(S, {"image_tools": lambda: ["squashfuse"]}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["cmd_appimage"](["compressed", "on"])
+            self.assertFalse(S["compressed_by_default"]())
+            with mock.patch.dict(S, {"image_tools": lambda: []}), contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["compressed", "on"])
+            self.assertTrue(S["compressed_by_default"]())
+            with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["compressed", "off"]); S["cmd_appimage"](["compressed", "off"])
+            self.assertFalse(S["compressed_by_default"]())
+
     def test_exit_codes(self):
         e = self.S["exit_code"]
         self.assertEqual([e(0), e(3), e(-15), e(-9)], [0, 3, 143, 137])

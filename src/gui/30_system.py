@@ -98,6 +98,13 @@ def use_window_icon():
         pass
 
 
+def appimage_handler_on():
+    try:
+        with open("/proc/sys/fs/binfmt_misc/sbx-appimage") as f: return f.read().startswith("enabled")
+    except OSError:
+        return False
+
+
 def menu_entry_exists():
     return os.path.isfile(MENU_DESKTOP)
 

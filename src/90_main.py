@@ -4,6 +4,7 @@
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if argv is None and linked_name(sys.argv[0]): return run_linked(sys.argv[0], a)
+    if argv is None and os.path.basename(sys.argv[0]) == BINFMT_NAME: return appimage_start(a)
     if not a or a[0] in ("-h", "--help", "help"): print(USAGE); return
     if a[0] in ("-V", "--version", "version"): print(f"sbx {VERSION}"); return
     cmd = a.pop(0) if a[0] in COMMANDS else None
@@ -22,6 +23,7 @@ def main(argv=None):
     if cmd == "import": return cmd_import(a)
     if cmd == "install": return cmd_install(a)
     if cmd == "uninstall": return cmd_uninstall(a)
+    if cmd == "appimage": return cmd_appimage(a)
     opts, a = parse_options(a)
     if not a: die("usage: sbx [preview] [options] PROGRAM [args]")
     if cmd == "preview":

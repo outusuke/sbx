@@ -20,6 +20,7 @@ _sbx() {
             link) COMPREPLY=($(compgen -W "--remove --desktop" -- "$cur") $(compgen -c -- "$cur")); return ;;
             install) COMPREPLY=($(compgen -W "--launcher --link" -- "$cur") $(compgen -f -- "$cur")); return ;;
             uninstall) COMPREPLY=($(compgen -W "--yes --trash $(ls ~/.config/sbx/installed 2>/dev/null)" -- "$cur")); return ;;
+            appimage) COMPREPLY=($(compgen -W "on off status compressed --yes --force" -- "$cur")); return ;;
             stop) COMPREPLY=($(compgen -W "$(ls ~/.sbx-homes 2>/dev/null)" -- "$cur")); return ;;
             list) COMPREPLY=($(compgen -W "--all" -- "$cur")); return ;;
             rebind) COMPREPLY=($(compgen -W "--dismiss $(ls ~/.config/sbx/pending 2>/dev/null)" -- "$cur")); return ;;
@@ -36,7 +37,7 @@ _sbx() {
         --allow-syscall=*) COMPREPLY=($(compgen -W "io_uring userfaultfd process_vm_readv process_vm_writev kcmp pidfd_getfd" -- "${cur#*=}")) ;;
         --whitelist=*|--read-only=*) compopt -o filenames; COMPREPLY=($(compgen -f -- "${cur#*=}")) ;;
         -*) compopt -o nospace; COMPREPLY=($(compgen -W "$opts" -- "$cur")) ;;
-        *) COMPREPLY=($(compgen -W "preview show doctor clean reset link desktop open list stop rebind export import install uninstall" -- "$cur") $(compgen -c -- "$cur")) ;;
+        *) COMPREPLY=($(compgen -W "preview show doctor clean reset link desktop open list stop rebind export import install uninstall appimage" -- "$cur") $(compgen -c -- "$cur")) ;;
     esac
 }
 complete -F _sbx sbx

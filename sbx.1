@@ -192,6 +192,24 @@ and access to
 .IR /dev/fuse .
 Not from inside a sandbox.
 .TP
+.B sbx appimage on|off|status [\-\-yes] [\-\-force]
+Advanced and opt\-in: make every AppImage you run, by double\-click or from a terminal, start in sbx the way "Run in sbx" does (unpacked to a
+temporary folder, deleted when it ends). This registers a system\-wide binfmt_misc handler as root (one administrator prompt, through pkexec),
+so it applies to every user of the computer; it refuses when another AppImage handler exists unless
+.BR \-\-force .
+Needs unsquashfs (squashfs\-tools). Not from inside a sandbox.
+.TP
+.B sbx appimage compressed on|off|status
+Experimental: make
+.B sbx install
+keep an AppImage compressed by default, as
+.BR \-\-compressed ,
+without asking from the file manager;
+.B \-\-unpacked
+unpacks one install. Per user. The image is read outside the sandbox when it is mounted. Needs what
+.B sbx doctor
+lists for compressed installs.
+.TP
 .B sbx uninstall [\-\-yes] [\-\-trash] NAME
 Remove a program made by
 .BR "sbx install" :

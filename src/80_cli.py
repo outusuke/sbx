@@ -15,7 +15,7 @@ VALUE_FLAGS = {"--whitelist": "whitelist", "--read-only": "read_only", "--env": 
                "--allow-syscall": "allow_syscall", "--talk": "talk", "--own": "own", "--memory": "memory", "--tasks": "tasks", "--cpu": "cpu", "--limits": "limits", "--io": "io", "--gtk-portal": "gtk_portal", "--linger": "linger", "--name": "name",
                "--loader": "loader", "--app-id": "app_id"}
 APP_ID = r"[A-Za-z0-9._+-]{1,255}"       # what a desktop file name (without .desktop) may hold; a window id for the compositor
-COMMANDS = ("preview", "show", "doctor", "clean", "reset", "link", "desktop", "open", "schema", "list", "stop", "rebind", "export", "import", "install", "uninstall")
+COMMANDS = ("preview", "show", "doctor", "clean", "reset", "link", "desktop", "open", "schema", "list", "stop", "rebind", "export", "import", "install", "uninstall", "appimage")
 
 USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "sbx preview [options] PROGRAM [args]   print the command instead of running it\n"
@@ -29,8 +29,10 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "sbx export [NAME|--default|--all] [-o FILE] [--force]  write settings (default: all) as one text file, to stdout or FILE\n"
          "sbx import FILE [--force]               load an export back; --force replaces settings that differ\n"
          "sbx link NAME [--desktop] | --remove NAME [--desktop]  make typing NAME in a terminal start it through sbx (a link in ~/.local/bin); --desktop covers its app-menu launchers too\n"
-         "sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
+         "sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed|--unpacked]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
          "sbx uninstall [--yes] [--trash] NAME    remove a program made by sbx install, with its link and menu entry; --trash moves its folder to the Trash (its private home stays; see sbx clean)\n"
+         "sbx appimage on|off|status [--yes] [--force]  advanced, opt-in: start every AppImage you run in sbx, for the whole computer (one administrator prompt; needs unsquashfs)\n"
+         "sbx appimage compressed on|off|status  experimental: AppImages you install stay compressed by default (as --compressed; --unpacked overrides)\n"
          "sbx open FILE                          run a downloaded program with sensible defaults (for \"Open with\")\n"
          "sbx desktop [--dry-run] [--name=NAME] [--via=PROGRAM] PATTERN | --remove PATTERN  make launchers start the program through sbx (PATTERN = an id, a glob over ids like 'myapp*', or the program it starts; --via puts PROGRAM in front of each Exec so a family shares one sandbox; --dry-run shows what would be written or removed and changes nothing)\n"
          "sbx desktop --install-opener           add \"Run in sbx\" to your file manager's Open With (--remove-opener undoes it)\n"

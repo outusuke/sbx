@@ -839,6 +839,13 @@ def use_window_icon():
         pass
 
 
+def appimage_handler_on():
+    try:
+        with open("/proc/sys/fs/binfmt_misc/sbx-appimage") as f: return f.read().startswith("enabled")
+    except OSError:
+        return False
+
+
 def menu_entry_exists():
     return os.path.isfile(MENU_DESKTOP)
 
@@ -1574,6 +1581,50 @@ class Win(Adw.ApplicationWindow):
         imp_row.connect("activated", lambda *_: self.import_settings())
         bg.add(exp_row); bg.add(imp_row)
         page.add(bg)
+        ag = Adw.PreferencesGroup()
+        adv = Adw.ExpanderRow(title="Advanced", subtitle="Experimental options; most people don't need them")
+        ai = Adw.SwitchRow(title="Start every AppImage in sbx", subtitle="For the whole computer, not just you: needs your administrator password. "
+                           "Each AppImage runs from a temporary unpacked copy, like Run in sbx.")
+        cz = Adw.SwitchRow(title="Keep installed AppImages compressed", subtitle="Experimental. Saves disk space; your computer reads the image outside the "
+                           "sandbox, so only for programs you trust. Needs squashfuse and FUSE.")
+        ai.set_active(appimage_handler_on()); cz.set_active(os.path.exists(f"{CONF}/compressed-installs"))
+
+        def toggle(row, handler, args, said, timeout):
+            def back(): row.handler_block_by_func(handler); row.set_active(not row.get_active()); row.handler_unblock_by_func(handler)
+
+            def work():
+                try: r = subprocess.run([sbx_cmd(), "appimage", *args], capture_output=True, text=True, timeout=timeout)
+                except (OSError, subprocess.SubprocessError) as e: r = None; err = str(e)
+                else: err = (r.stderr.strip().splitlines() or ["failed"])[-1]
+
+                def show():
+                    if r is not None and r.returncode == 0: self.toasts.add_toast(Adw.Toast(title=said))
+                    else: self.toasts.add_toast(Adw.Toast(title=f"Could not change it: {err}")); back()
+                    return False
+                GLib.idle_add(show)
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_appimage(r, _p):
+            want = r.get_active()
+            if not want: return toggle(r, on_appimage, ["off", "--yes"], "AppImages start by themselves again", 180)
+            d = Adw.AlertDialog(heading="Start every AppImage in sbx?", body="This adds a system-wide handler for everyone on this computer and asks for "
+                                "your administrator password. Programs you install with sbx are not affected. Turn it off here at any time.")
+            d.add_response("cancel", "Cancel"); d.add_response("go", "Turn on")
+            d.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
+            d.set_close_response("cancel")
+
+            def done(dlg, res):
+                if dlg.choose_finish(res) == "go": toggle(r, on_appimage, ["on", "--yes"], "AppImages now start in sbx", 180)
+                else:
+                    r.handler_block_by_func(on_appimage); r.set_active(False); r.handler_unblock_by_func(on_appimage)
+            d.choose(self, None, done)
+
+        def on_compressed(r, _p):
+            toggle(r, on_compressed, ["compressed", "on" if r.get_active() else "off"], "Installed AppImages stay compressed" if r.get_active() else "Installed AppImages are unpacked", 20)
+        ai.connect("notify::active", on_appimage); cz.connect("notify::active", on_compressed)
+        adv.add_row(ai); adv.add_row(cz)
+        ag.add(adv)
+        page.add(ag)
         rg = Adw.PreferencesGroup()
         rbtn = Gtk.Button(label="Reset all settings…", halign=Gtk.Align.CENTER, css_classes=["destructive-action"])
         rbtn.connect("clicked", lambda *_: self.reset_all())
