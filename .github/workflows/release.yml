@@ -4,8 +4,12 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      version:
+        description: New version, e.g. 2.1 (empty = release the version already in the code)
+        type: string
+        default: ""
       publish:
-        description: Create the release (tag v<VERSION from sbx>) instead of only building
+        description: Create the release instead of only building
         type: boolean
         default: true
 permissions:
@@ -17,6 +21,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Bump version
+        if: inputs.version != '' && github.ref_type == 'branch'
+        env:
+          NEW: ${{ inputs.version }}
+        run: |
+          echo "$NEW" | grep -Eq '^[0-9]+(\.[0-9]+)*$' || { echo "bad version: $NEW" >&2; exit 1; }
+          sed -i "s/^VERSION = \".*\"/VERSION = \"$NEW\"/" src/00_header.py
+          python3 build.py
+          if git diff --quiet; then echo "already at $NEW"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Bump version to $NEW"
+          git push origin "HEAD:$GITHUB_REF_NAME"
       - name: Version
         run: |
           code=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sbx)
@@ -46,5 +63,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --target "$(git rev-parse HEAD)"
           fi
