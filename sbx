@@ -3208,6 +3208,27 @@ def exec_first(rest):
     return w[0] if w else ""
 
 
+def root_owned_gui():
+    for d in ("/usr/local/bin", "/usr/bin"):
+        try: st = os.stat(d + "/sbx-gui")
+        except OSError: continue
+        if st.st_uid == 0 and not st.st_mode & 0o022: return d + "/sbx-gui"
+    return None
+
+
+def add_settings_action(text, name):
+    """A right-click item "sbx settings…" in the launcher's menu, opening this program's page in sbx-gui (only a root-owned copy is started)."""
+    gui = root_owned_gui()
+    if not gui or not name or "[Desktop Action sbx-settings]" in text: return text
+    q = f'"{gui}"' if " " in gui else gui
+    out, done = [], False
+    for line in text.splitlines():
+        if line.startswith("Actions=") and not done: line = line.rstrip(";") + ";sbx-settings;"; done = True
+        out.append(line)
+        if line == "[Desktop Entry]" and not any(l.startswith("Actions=") for l in text.splitlines()): out.append("Actions=sbx-settings;"); done = True
+    return "\n".join(out) + f"\n\n[Desktop Action sbx-settings]\nName=sbx settings…\nExec={q} {name}\n"
+
+
 def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):
     """A copy of a .desktop file whose launchers go through sbx. With APP_ID, each Exec= tells sbx that id (--app-id), which sbx
     gives the desktop as the program's id. Returns (new text, list of warnings).
@@ -3233,7 +3254,7 @@ def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):
         elif line.startswith("Name=") and group == "[Desktop Entry]": line += " (sbx)"
         out.append(line)
         if line == "[Desktop Entry]": out.append("X-Sbx-Sandboxed=true")
-    return "\n".join(out) + "\n", notes
+    return add_settings_action("\n".join(out) + "\n", name), notes
 
 
 def cmd_menu(install):
@@ -3463,6 +3484,7 @@ def write_install_launcher(name, main, me):
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
     icon = install_icon(name, find_icon(f"{APPS}/{name}", name))
     text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\nCategories=Utility;\n"
+    text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"
     with open(path, "w") as f: f.write(text)

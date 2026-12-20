@@ -2516,6 +2516,18 @@ class Units(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["compressed", "off"]); S["cmd_appimage"](["compressed", "off"])
             self.assertFalse(S["compressed_by_default"]())
 
+    def test_launchers_get_an_sbx_settings_action(self):
+        S = self.S
+        plain = "[Desktop Entry]\nName=Foo\nExec=foo\n"
+        with mock.patch.dict(S, {"root_owned_gui": lambda: "/usr/local/bin/sbx-gui"}):
+            t, _ = S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")
+            self.assertIn("Actions=sbx-settings;\n", t); self.assertIn("[Desktop Action sbx-settings]\nName=sbx settings…\nExec=/usr/local/bin/sbx-gui foo\n", t)
+            t2, _ = S["rewrite_desktop"]("[Desktop Entry]\nName=Foo\nExec=foo\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=foo -n\n", "/usr/bin/sbx", name="foo")
+            self.assertIn("Actions=new;sbx-settings;\n", t2); self.assertEqual(t2.count("[Desktop Action sbx-settings]"), 1)
+            self.assertEqual(S["add_settings_action"](t, "foo"), t, "only once")
+            self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx")[0], "no name, no program page to open")
+        with mock.patch.dict(S, {"root_owned_gui": lambda: None}): self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")[0])
+
     def test_exit_codes(self):
         e = self.S["exit_code"]
         self.assertEqual([e(0), e(3), e(-15), e(-9)], [0, 3, 143, 137])
