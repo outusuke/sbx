@@ -1,0 +1,42 @@
+name: sbx
+arch: all
+platform: linux
+version: ${VERSION}
+version_schema: none
+section: utils
+maintainer: outusuke <https://github.com/outusuke/sbx>
+description: Run a program in a bubblewrap sandbox with a read-only system and a private home.
+homepage: https://github.com/outusuke/sbx
+license: GPL-3.0-or-later
+
+depends:
+  - bubblewrap
+recommends:
+  - passt
+  - xdg-dbus-proxy
+
+contents:
+  - {src: sbx, dst: /usr/bin/sbx}
+  - {src: sbx-gui, dst: /usr/bin/sbx-gui}
+  - {src: sbx-selftest, dst: /usr/bin/sbx-selftest}
+  - {src: sbx-report, dst: /usr/bin/sbx-report}
+  - {src: sbx.1, dst: /usr/share/man/man1/sbx.1}
+  - {src: completions/sbx.bash, dst: /usr/share/bash-completion/completions/sbx}
+  - {src: completions/_sbx, dst: /usr/share/zsh/site-functions/_sbx}
+  - {src: completions/sbx.fish, dst: /usr/share/fish/vendor_completions.d/sbx.fish}
+  - {src: LICENSE, dst: /usr/share/doc/sbx/copyright}
+
+# Package names differ per distro. nfpm writes no optdepends for Arch, so only the hard deps go there.
+overrides:
+  deb:
+    depends: [python3, bubblewrap]
+    recommends: [passt, xdg-dbus-proxy]
+    suggests: [python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1]
+  rpm:
+    depends: [python3, bubblewrap]
+    recommends: [passt, xdg-dbus-proxy]
+    suggests: [python3-gobject, gtk4, libadwaita]
+  archlinux:
+    depends: [python, bubblewrap]
+    recommends: []
+    suggests: []

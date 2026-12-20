@@ -1,0 +1,50 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the release (tag v<VERSION from sbx>) instead of only building
+        type: boolean
+        default: true
+permissions:
+  contents: write
+env:
+  NFPM_VERSION: "2.41.3"
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          code=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sbx)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$code" ]; then
+            echo "tag $GITHUB_REF_NAME does not match VERSION $code in sbx" >&2; exit 1
+          fi
+          echo "VERSION=$code" >> "$GITHUB_ENV"
+          echo "TAG=v$code" >> "$GITHUB_ENV"
+      - run: python3 build.py --check
+      - name: Install nfpm
+        run: |
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+      - name: Build deb, rpm and Arch packages
+        run: |
+          mkdir dist
+          for fmt in deb rpm archlinux; do nfpm package -f packaging/nfpm.yaml -p "$fmt" -t dist; done
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+      - name: Publish release
+        if: github.ref_type == 'tag' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+          fi
