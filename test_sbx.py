@@ -2961,6 +2961,101 @@ class Install(unittest.TestCase):
             except SystemExit as e: code = e.code if e.code is not None else 0
         return code, out.getvalue(), err.getvalue()
 
+    def appimage(self, name="Foo-1.2.3-x86_64.AppImage", files=None, kind=b"AI\x02", links=None):
+        """A tiny type 2 AppImage under dl/: a 64-byte ELF header (no real runtime), then a squashfs image."""
+        if not (shutil.which("mksquashfs") and shutil.which("unsquashfs") and shutil.which("bwrap")): self.skipTest("needs squashfs-tools and bubblewrap")
+        files = files if files is not None else {"AppRun": b"#!/bin/sh\necho hi\n", "foo.desktop": b"[Desktop Entry]\nName=Foo\nIcon=foo\n", "usr/share/foo.txt": b"x"}
+        root = f"{self.tmp}/img-{name}"; shutil.rmtree(root, ignore_errors=True)
+        for rel, data in files.items():
+            p = f"{root}/{rel}"; os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f: f.write(data)
+            os.chmod(p, 0o755 if rel == "AppRun" else 0o644)
+        for rel, target in (links or {}).items(): os.symlink(target, f"{root}/{rel}")
+        os.makedirs(root, exist_ok=True)
+        subprocess.run(["mksquashfs", root, f"{root}.sqfs", "-noappend", "-quiet", "-all-root"], check=True, stdout=subprocess.DEVNULL)
+        h = bytearray(64); h[0:4] = b"\x7fELF"; h[4] = 2; h[5] = 1; h[6] = 1; h[8:11] = kind
+        struct.pack_into("<HHI", h, 16, 2, 0x3e, 1); struct.pack_into("<Q", h, 40, 64); struct.pack_into("<HHHHHH", h, 52, 64, 0, 0, 64, 0, 0)
+        path = f"{self.dl}/{name}"
+        with open(f"{root}.sqfs", "rb") as img, open(path, "wb") as f: f.write(bytes(h)); f.write(img.read())
+        os.chmod(path, 0o755)
+        return path
+
+    def test_an_appimage_is_recognised_by_its_header_and_the_image_found(self):
+        S = self.S; ai = self.appimage()
+        self.assertEqual(S["appimage_kind"](ai), "2"); self.assertEqual(S["appimage_offset"](ai), 64)
+        self.assertEqual(S["appimage_kind"](self.appimage("old.AppImage", kind=b"AI\x01")), "1")
+        self.assertIsNone(S["appimage_kind"]("/bin/true")); self.assertIsNone(S["appimage_kind"](f"{self.tmp}/nope"))
+        with open(f"{self.dl}/text", "w") as f: f.write("#!/bin/sh\n" * 20)
+        self.assertIsNone(S["appimage_kind"](f"{self.dl}/text"))
+
+    def test_the_name_of_an_appimage_drops_version_and_architecture(self):
+        g = self.S["guess_name"]
+        for f, want in (("Foo-1.2.3-x86_64.AppImage", "foo"), ("Foo.AppImage", "foo"), ("Foo-x86_64.AppImage", "foo"), ("Krita-5.2.2-x86_64.appimage", "krita"),
+                        ("balenaEtcher-1.18.11-x64.AppImage", "balenaetcher"), ("My_App_aarch64.AppImage", "my_app")):
+            self.assertEqual(g(f"/x/{f}"), want, f)
+
+    def test_install_an_appimage_then_uninstall(self):
+        h = self.home; ai = self.appimage()
+        code, out, err = self.call("cmd_install", ai)
+        self.assertIsNone(code, err)
+        app = f"{h}/Apps/foo"
+        self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(os.path.isfile(f"{app}/usr/share/foo.txt"))
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
+        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.readline(), f"{app}/AppRun\n")
+        with open(f"{h}/.local/share/applications/foo.desktop") as f: self.assertIn(f"Exec={self.inst}/sbx --name=foo {app}/AppRun %U", f.read())
+        self.assertTrue(os.path.exists(ai), "the AppImage is left where it is")
+        self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [], "no temporary folder left")
+        code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err); self.assertIn("already installed", out)
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0]); self.assertFalse(os.path.lexists(app))
+
+    def test_an_appimage_install_keeps_your_settings_and_adds_appdir_once(self):
+        h = self.home; os.makedirs(f"{h}/.config/sbx/apps")
+        with open(f"{h}/.config/sbx/apps/foo.conf", "w") as f: f.write("net=0\nread_only=~/Apps/foo")
+        self.assertIsNone(self.call("cmd_install", self.appimage())[0])
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"net=0\nread_only=~/Apps/foo\nsetenv=APPDIR={h}/Apps/foo\n")
+        self.assertFalse(self.S["ensure_appdir"](f"{h}/.config/sbx/apps/foo.conf", f"{h}/Apps/foo"), "a second call adds nothing")
+
+    def test_an_appimage_that_cannot_be_installed_leaves_nothing_behind(self):
+        h = self.home
+        for ai, why in ((self.appimage("old-1.0.AppImage", kind=b"AI\x01"), "type 1"), (self.appimage("noapprun-1.0.AppImage", files={"x.txt": b"x"}), "no AppRun"),
+                        (self.appimage("evil-1.0.AppImage", links={"leak": "/etc/passwd"}), "points outside")):
+            code, _, err = self.call("cmd_install", ai)
+            self.assertEqual(code, 1, why); self.assertIn(why, err)
+        bad = f"{self.dl}/bad-1.0.AppImage"
+        with open(self.appimage("tmp-1.0.AppImage"), "rb") as f: head = f.read(64)
+        with open(bad, "wb") as f: f.write(head + b"not a squashfs image" * 10)
+        code, _, err = self.call("cmd_install", bad); self.assertEqual(code, 1); self.assertIn("can't find the squashfs image", err)
+        left = [n for n in os.listdir(f"{h}/Apps")] if os.path.isdir(f"{h}/Apps") else []
+        self.assertEqual(left, [], "no folder, no temporary folder"); self.assertFalse(os.path.exists(f"{h}/.config/sbx/installed"))
+
+    def test_an_appimage_install_says_what_is_missing(self):
+        ai = self.appimage(); real = shutil.which
+        with mock.patch.object(shutil, "which", lambda c, *a, **k: None if c == "unsquashfs" else real(c, *a, **k)):
+            code, _, err = self.call("cmd_install", ai)
+        self.assertEqual(code, 1); self.assertIn("unsquashfs is missing", err); self.assertIn("squashfs-tools", err)
+
+    def test_run_once_unpacks_to_a_temporary_folder_and_deletes_it(self):
+        S = self.S; ai = self.appimage(); seen = []
+        def fake_open(a, name=None, extra=()):
+            seen.append((a[0], name, extra, os.path.isfile(a[0]), os.path.dirname(a[0])))
+            sys.exit(3)
+        S["cmd_open"] = fake_open
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": f"{self.home}/.cache", "SBX_ACTIVE": ""}), mock.patch.object(os, "geteuid", return_value=1000), \
+             contextlib.redirect_stderr(io.StringIO()):
+            os.environ.pop("SBX_ACTIVE")
+            with self.assertRaises(SystemExit) as cm: S["run_appimage_once"](ai)
+        self.assertEqual(cm.exception.code, 3)
+        prog, name, extra, existed, root = seen[0]
+        self.assertTrue(prog.endswith("/root/AppRun") and existed and name == "foo")
+        self.assertEqual(extra, ("--name=foo", f"--read-only={root}", f"--setenv=APPDIR={root}"))
+        self.assertEqual(os.listdir(f"{self.home}/.cache/sbx"), [], "the unpacked folder is gone"); self.assertTrue(os.path.exists(ai))
+        self.assertFalse(os.path.exists(f"{self.home}/.config/sbx/installed"), "nothing was installed")
+
+    def test_open_with_offers_appimages_to_run_and_install(self):
+        for k in ("INSTALLER_MIMES", "OPENER_LISTED"):
+            self.assertIn("application/vnd.appimage", self.S[k]); self.assertIn("application/x-iso9660-appimage", self.S[k])
+        self.assertNotIn("application/vnd.appimage", self.S["OPENER_MIMES"], "never the default: a double-click still starts the AppImage itself")
+
     def test_the_name_is_guessed_from_the_file_name(self):
         g = self.S["guess_name"]
         self.assertEqual(g("/x/anki-26.9.4-linux-x86_64.tar.zst"), "anki")

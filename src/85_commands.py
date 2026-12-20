@@ -783,17 +783,18 @@ def missing_file_hint(text):
             "(sbx-gui: Start in the program's own folder). That only works from a folder of its own, not Downloads or your home")
 
 
-def cmd_open(a):
+def cmd_open(a, name=None, extra=()):
     """sbx open FILE: what 'Open with' calls. A program with no settings of its own gets game controllers and the usual defaults.
     Its own folder is not shared unless folder=1 says so; a program that dies on a missing file is told so (see missing_file_hint).
     A program with a settings file gets exactly that file."""
     if len(a) != 1 or a[0].startswith("-"): die("usage: sbx open FILE")
     f = os.path.abspath(a[0])
-    name = clean(os.path.basename(f))
-    if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]       # a renamed file is its old program: its settings decide below
+    if name is None:
+        name = clean(os.path.basename(f))
+        if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]   # a renamed file is its old program: its settings decide below
     journal_tag(name)
     if not os.path.isfile(f): notify(f"Can't open {name}", "no such file"); sys.exit(1)
-    flags = []
+    flags = list(extra)
     if not os.access(f, os.X_OK) and not elf_interpreter(f):
         notify(f"Can't run {name}", "it is not executable and not a dynamically linked program; run chmod +x on it"); sys.exit(1)
     if not os.path.exists(f"{CONF}/apps/{name}.conf"):
@@ -819,7 +820,7 @@ def cmd_open(a):
 
 OPENER_ID = "sbx-run.desktop"
 OPENER_MIMES = ("application/x-executable", "application/x-pie-executable")      # offered, and the default for files without the execute bit
-OPENER_LISTED = ("application/x-shellscript",)                                    # only offered under Open With (self-extracting installers); your text editor stays the default
+OPENER_LISTED = ("application/x-shellscript", "application/vnd.appimage", "application/x-iso9660-appimage")                                    # only offered under Open With (self-extracting installers); your text editor stays the default
 
 
 def cmd_opener(install):
@@ -865,7 +866,8 @@ def cmd_opener(install):
 
 INSTALLER_ID = "sbx-install.desktop"
 INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-xz-compressed-tar",
-                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip")      # offered, never the default
+                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip",
+                   "application/vnd.appimage", "application/x-iso9660-appimage")      # offered, never the default
 
 
 def cmd_installer(install):
@@ -935,6 +937,8 @@ def doctor():
     row("OK" if shutil.which("notify-send") else "WARN", "notify-send", "" if shutil.which("notify-send") else f"only needed for the failed-to-start popup: {install_hint('libnotify')}")
     px = shutil.which("xdg-dbus-proxy")
     row("OK" if px else "WARN", "xdg-dbus-proxy", "" if px else f"only needed for portals=1, tray=1, mpris=1, gnome_shell=1, kde=1, a11y=1, talk=, own=, bluetooth=1, battery=1 and avahi=1: {install_hint('xdg-dbus-proxy')}")
+    us = shutil.which("unsquashfs")
+    row("OK" if us else "WARN", "unsquashfs", "" if us else f"only needed to install or run an AppImage: {install_hint('squashfs-tools')}")
     ps = shutil.which("pasta")
     row("OK" if ps else "WARN", "pasta", "" if ps else f"only needed for net_private=1: {install_hint('passt')}")
     if ps:

@@ -147,8 +147,8 @@ does for every app\-menu launcher whose Exec line starts NAME; with
 .B \-\-remove
 it takes those out again. Without it, sbx only says when such a launcher exists.
 .TP
-.B sbx install FOLDER|ARCHIVE [NAME] [\-\-launcher PATH] [\-\-link]
-Install a downloaded program (an extracted folder, or a tar or zip archive) so that it only starts through sbx. The program goes to
+.B sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [\-\-launcher PATH] [\-\-link]
+Install a downloaded program (an extracted folder, a tar or zip archive, or a type 2 AppImage) so that it only starts through sbx. The program goes to
 .I ~/Apps/NAME
 (a folder moves, an archive is unpacked; NAME defaults to the file name up to its first \-DIGIT). Its launcher, the one program at the top of
 the folder or in bin/ (or the file named by
@@ -169,7 +169,13 @@ pointing outside its folder, and any NAME already in use, except one made by
 .B sbx install
 earlier: that one is replaced after asking (not with
 .BR \-\-yes ,
-nor while it runs); the same archive again changes nothing. Not from inside a sandbox.
+nor while it runs); the same archive again changes nothing. An AppImage is unpacked by
+.B unsquashfs
+in a sandbox with no network and no home, is started through its
+.B AppRun
+and gets
+.B setenv=APPDIR=~/Apps/NAME
+in its settings file. Not from inside a sandbox.
 .TP
 .B sbx uninstall [\-\-yes] [\-\-trash] NAME
 Remove a program made by
@@ -190,6 +196,7 @@ and
 .B sbx open FILE
 Run a downloaded program with sensible defaults. This is what "Open with" calls; see
 .BR "DOWNLOADED PROGRAMS" .
+An AppImage is unpacked to a temporary folder, run, and the folder is deleted when it ends; nothing is installed.
 .TP
 .B sbx desktop [\-\-dry\-run] [\-\-name=NAME] [\-\-via=PROGRAM] PATTERN
 Make launchers (\fI.desktop\fR files) start the program through sbx. PATTERN is a launcher's id (firefox, org.mozilla.firefox), a glob over ids (quote it: 'myapp*'), or, when no launcher has that id, the program the launcher starts (google\-chrome\-stable). A launcher in

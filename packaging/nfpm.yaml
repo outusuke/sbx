@@ -30,11 +30,11 @@ contents:
 overrides:
   deb:
     depends: [python3, bubblewrap]
-    recommends: [passt, xdg-dbus-proxy]
+    recommends: [passt, xdg-dbus-proxy, squashfs-tools]
     suggests: [python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1]
   rpm:
     depends: [python3, bubblewrap]
-    recommends: [passt, xdg-dbus-proxy]
+    recommends: [passt, xdg-dbus-proxy, squashfs-tools]
     suggests: [python3-gobject, gtk4, libadwaita]
   archlinux:
     depends: [python, bubblewrap]

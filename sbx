@@ -2526,7 +2526,7 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "sbx export [NAME|--default|--all] [-o FILE] [--force]  write settings (default: all) as one text file, to stdout or FILE\n"
          "sbx import FILE [--force]               load an export back; --force replaces settings that differ\n"
          "sbx link NAME [--desktop] | --remove NAME [--desktop]  make typing NAME in a terminal start it through sbx (a link in ~/.local/bin); --desktop covers its app-menu launchers too\n"
-         "sbx install FOLDER|ARCHIVE [NAME] [--launcher PATH] [--link]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
+         "sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
          "sbx uninstall [--yes] [--trash] NAME    remove a program made by sbx install, with its link and menu entry; --trash moves its folder to the Trash (its private home stays; see sbx clean)\n"
          "sbx open FILE                          run a downloaded program with sensible defaults (for \"Open with\")\n"
          "sbx desktop [--dry-run] [--name=NAME] [--via=PROGRAM] PATTERN | --remove PATTERN  make launchers start the program through sbx (PATTERN = an id, a glob over ids like 'myapp*', or the program it starts; --via puts PROGRAM in front of each Exec so a family shares one sandbox; --dry-run shows what would be written or removed and changes nothing)\n"
@@ -2630,6 +2630,49 @@ def schema():
             "presets": {k: preset_limits(k) for k in PRESETS}, "limit_controller": LIMIT_CONTROLLER,
             "controllers": None if user_controllers() is None else sorted(user_controllers()),
             "wayland_restricted": bool(wayland_path() and wl_supported(wayland_path()))}      # can this desktop restrict Wayland programs?
+
+
+# ---------------------------------------------------------------- AppImage
+def appimage_kind(path):
+    """'2' for a type 2 AppImage, '1' for a type 1 one, else None. Reads 64 bytes."""
+    try:
+        with open(path, "rb") as f: h = f.read(64)
+    except OSError:
+        return None
+    if len(h) < 64 or h[:4] != b"\x7fELF": return None
+    return {b"AI\x02": "2", b"AI\x01": "1"}.get(h[8:11])
+
+
+def appimage_offset(path):
+    """Where the squashfs image starts: right after the section header table of the ELF runtime in front of it."""
+    with open(path, "rb") as f:
+        h = f.read(64)
+        e = "<" if h[5] == 1 else ">"
+        if h[4] == 2:
+            shoff, = struct.unpack_from(e + "Q", h, 0x28); size, num = struct.unpack_from(e + "HH", h, 0x3A)
+        else:
+            shoff, = struct.unpack_from(e + "I", h, 0x20); size, num = struct.unpack_from(e + "HH", h, 0x2E)
+        off = shoff + size * num
+        f.seek(off)
+        if f.read(4) not in (b"hsqs", b"sqsh"): die("can't find the squashfs image inside this AppImage")
+    return off
+
+
+def unpack_appimage(src, into):
+    """Unpack the AppImage SRC into INTO/root. unsquashfs runs in a sandbox with no network and no home, so a bad image can't reach anything."""
+    unsq = shutil.which("unsquashfs")
+    if not unsq: die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
+    if not shutil.which("bwrap"): die(f"bubblewrap is missing: {install_hint('bubblewrap')}")
+    off = appimage_offset(src)
+    cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+           "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", HOME,
+           "--ro-bind", src, "/tmp/in.AppImage", "--bind", into, "/tmp/out",
+           unsq, "-no-progress", "-no-xattrs", "-o", str(off), "-d", "/tmp/out/root", "/tmp/in.AppImage"]
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    if r.returncode != 0:
+        why = re.sub(r"[\x00-\x1f\x7f]", " ", r.stderr[-400:]).strip()        # file names in it come from the image
+        die(f"couldn't unpack {os.path.basename(src)}: {why}" + ("; run sbx doctor" if why.startswith("bwrap:") else ""))
+    subprocess.run(["chmod", "-R", "u+rwX", f"{into}/root"], check=False)      # a read-only folder in the image would block moving or deleting it
 
 
 def cmd_show(a):
@@ -3414,17 +3457,18 @@ def missing_file_hint(text):
             "(sbx-gui: Start in the program's own folder). That only works from a folder of its own, not Downloads or your home")
 
 
-def cmd_open(a):
+def cmd_open(a, name=None, extra=()):
     """sbx open FILE: what 'Open with' calls. A program with no settings of its own gets game controllers and the usual defaults.
     Its own folder is not shared unless folder=1 says so; a program that dies on a missing file is told so (see missing_file_hint).
     A program with a settings file gets exactly that file."""
     if len(a) != 1 or a[0].startswith("-"): die("usage: sbx open FILE")
     f = os.path.abspath(a[0])
-    name = clean(os.path.basename(f))
-    if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]       # a renamed file is its old program: its settings decide below
+    if name is None:
+        name = clean(os.path.basename(f))
+        if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]   # a renamed file is its old program: its settings decide below
     journal_tag(name)
     if not os.path.isfile(f): notify(f"Can't open {name}", "no such file"); sys.exit(1)
-    flags = []
+    flags = list(extra)
     if not os.access(f, os.X_OK) and not elf_interpreter(f):
         notify(f"Can't run {name}", "it is not executable and not a dynamically linked program; run chmod +x on it"); sys.exit(1)
     if not os.path.exists(f"{CONF}/apps/{name}.conf"):
@@ -3450,7 +3494,7 @@ def cmd_open(a):
 
 OPENER_ID = "sbx-run.desktop"
 OPENER_MIMES = ("application/x-executable", "application/x-pie-executable")      # offered, and the default for files without the execute bit
-OPENER_LISTED = ("application/x-shellscript",)                                    # only offered under Open With (self-extracting installers); your text editor stays the default
+OPENER_LISTED = ("application/x-shellscript", "application/vnd.appimage", "application/x-iso9660-appimage")                                    # only offered under Open With (self-extracting installers); your text editor stays the default
 
 
 def cmd_opener(install):
@@ -3496,7 +3540,8 @@ def cmd_opener(install):
 
 INSTALLER_ID = "sbx-install.desktop"
 INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-xz-compressed-tar",
-                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip")      # offered, never the default
+                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip",
+                   "application/vnd.appimage", "application/x-iso9660-appimage")      # offered, never the default
 
 
 def cmd_installer(install):
@@ -3566,6 +3611,8 @@ def doctor():
     row("OK" if shutil.which("notify-send") else "WARN", "notify-send", "" if shutil.which("notify-send") else f"only needed for the failed-to-start popup: {install_hint('libnotify')}")
     px = shutil.which("xdg-dbus-proxy")
     row("OK" if px else "WARN", "xdg-dbus-proxy", "" if px else f"only needed for portals=1, tray=1, mpris=1, gnome_shell=1, kde=1, a11y=1, talk=, own=, bluetooth=1, battery=1 and avahi=1: {install_hint('xdg-dbus-proxy')}")
+    us = shutil.which("unsquashfs")
+    row("OK" if us else "WARN", "unsquashfs", "" if us else f"only needed to install or run an AppImage: {install_hint('squashfs-tools')}")
     ps = shutil.which("pasta")
     row("OK" if ps else "WARN", "pasta", "" if ps else f"only needed for net_private=1: {install_hint('passt')}")
     if ps:
@@ -3615,6 +3662,7 @@ def guess_name(src):
     """anki-26.9.4-linux-x86_64.tar.zst -> anki; G-Diffuser-v1.2.3-linux-x64 -> g-diffuser. The part up to the first -<digit>."""
     b = os.path.basename(src.rstrip("/"))
     b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip)$", "", b, flags=re.I)
+    if b.lower().endswith(".appimage"): b = re.sub(r"[-_.](x86[-_]64|amd64|aarch64|arm64|armhf|i386|i686)(?=[-_.]|$)", "", b[:-9], flags=re.I)
     b = re.sub(r"[-_.]v?\d.*$", "", b)
     return re.sub(r"[^A-Za-z0-9._+-]", "-", b).strip("-._").lower()
 
@@ -3688,6 +3736,7 @@ def unpack(src, into):
     """Unpack a .zip or a tar archive (any compression tar knows) into the empty folder INTO, telling how far it is."""
     size = os.path.getsize(src) / 1048576
     progress(f"unpacking {os.path.basename(src)} ({size:.0f} MB)...", final=not sys.stderr.isatty())
+    if appimage_kind(src) == "2": return unpack_appimage(src, into)
     if src.lower().endswith(".zip"):
         base = os.path.realpath(into)
         with zipfile.ZipFile(src) as z:
@@ -3844,8 +3893,19 @@ def is_our_install(name, src, dest, link, want_link):
     return not (want_link and os.path.lexists(link) and not is_sbx_link(link))
 
 
+def ensure_appdir(conf, dest):
+    """Add setenv=APPDIR=DEST to the settings file CONF unless it sets APPDIR already. True if it added the line."""
+    try:
+        with open(conf) as f: text = f.read()
+    except OSError:
+        return False
+    if re.search(r"^setenv\s*=\s*APPDIR=", text, re.M): return False
+    with open(conf, "a") as f: f.write(("" if not text or text.endswith("\n") else "\n") + f"setenv=APPDIR={dest}\n")
+    return True
+
+
 def cmd_install(a):
-    """sbx install FOLDER|ARCHIVE [NAME] [--launcher PATH] [--link] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
+    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
     it by path outside the sandbox fails, and sbx sets the bit just for its own run); an app-menu entry starts it through sbx. --link also makes
     NAME start it in a terminal (a link in ~/.local/bin, as sbx link does); nothing is put in your PATH without it.
     The program's folder is shared read-only (a settings file, read_only=...). Data goes to its private home, as for any program."""
@@ -3857,14 +3917,17 @@ def cmd_install(a):
         elif a[i] == "--launcher":
             if i + 1 >= len(a): die("--launcher needs a path")
             launcher = a[i + 1]; i += 2
-        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE [NAME] [--launcher PATH] [--link] [--yes]")
+        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
         else: rest.append(a[i]); i += 1
-    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE [NAME] [--launcher PATH] [--link] [--yes]")
+    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
     if popup: return install_with_popup([x for x in a if x != "--notify"], rest[0])
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     if os.geteuid() == 0: die("refusing to run as root")
     src = os.path.abspath(rest[0])
     if not os.path.exists(src): die(f"{rest[0]} not found")
+    appimage = appimage_kind(src) if os.path.isfile(src) else None
+    if appimage == "1": die("type 1 AppImages are not supported")
+    if appimage and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
     name = rest[1] if len(rest) == 2 else guess_name(src)
     if not name or clean(name) != name or name.startswith("sbx") or name in COMMANDS:
         die(f"'{name}' can't be the name of a program" + ("" if len(rest) == 2 else f"; give one: sbx install {rest[0]} NAME"))
@@ -3928,7 +3991,10 @@ def cmd_install(a):
             root = f"{tmp}/{top[0]}" if len(top) == 1 and os.path.isdir(f"{tmp}/{top[0]}") and not os.path.islink(f"{tmp}/{top[0]}") else tmp
             bad = link_escapes(root)
             if bad: die(f"the archive holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
-        rel = pick_launcher(root, name, launcher, guessed)
+        if appimage and not launcher:
+            if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
+            rel = "AppRun"
+        else: rel = pick_launcher(root, name, launcher, guessed)
         if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))    # after unpacking, so a bad archive keeps the old one
         progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
         if os.path.isdir(src): shutil.move(root, dest)
@@ -3957,6 +4023,7 @@ def cmd_install(a):
             with open(conf) as f: old = f.read()
             with open(conf, "a") as f: f.write(("" if not old or old.endswith("\n") else "\n") + f"read_only={tilde(dest)}\n")
             print(f"added read_only={tilde(dest)} to {tilde(conf)} (your other settings there are unchanged), so the program finds its files")
+        if appimage and ensure_appdir(conf, dest): print(f"added setenv=APPDIR={dest} to {tilde(conf)} (AppImages look for it)")
         if want_link: cmd_link([name])
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
@@ -4030,6 +4097,32 @@ def cmd_uninstall(a):
     if left: print("kept " + " and ".join(tilde(x) for x in left) + f". Delete them with: sbx clean {name}; sbx reset {name}")
 
 
+# ---------------------------------------------------------------- run once
+def run_appimage_once(f):
+    """sbx open FILE.AppImage: nothing is installed. The unpacked folder lives in ~/.cache/sbx and goes away when the program ends."""
+    if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
+    if os.geteuid() == 0: die("refusing to run as root")
+    f = os.path.abspath(f)
+    name = guess_name(f)
+    if not name or clean(name) != name: die(f"'{os.path.basename(f)}' can't be turned into a program name; rename the file")
+    base = f"{os.environ.get('XDG_CACHE_HOME') or HOME + '/.cache'}/sbx"
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="once.", dir=base)
+    try:
+        progress(f"unpacking {os.path.basename(f)}...", final=not sys.stderr.isatty())
+        unpack_appimage(f, tmp)
+        root = f"{tmp}/root"
+        if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
+        bad = link_escapes(root)
+        if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, root)}); not running it")
+        cmd_open([f"{root}/AppRun"], name=name, extra=(f"--name={name}", f"--read-only={root}", f"--setenv=APPDIR={root}"))
+    finally:
+        for d, dirs, files in os.walk(tmp):
+            try: os.chmod(d, 0o700)
+            except OSError: pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if argv is None and linked_name(sys.argv[0]): return run_linked(sys.argv[0], a)
@@ -4045,7 +4138,7 @@ def main(argv=None):
     if cmd == "list": return cmd_list(a)
     if cmd == "stop": return cmd_stop(a)
     if cmd == "desktop": return cmd_desktop(a)
-    if cmd == "open": return cmd_open(a)
+    if cmd == "open": return run_appimage_once(a[0]) if len(a) == 1 and appimage_kind(a[0]) == "2" else cmd_open(a)
     if cmd == "show": return cmd_show(a)
     if cmd == "export": return cmd_export(a)
     if cmd == "import": return cmd_import(a)

@@ -14,7 +14,7 @@ sbx --net=none --here python3 script.py
 ## Install
 
 Needs Linux, Python 3.8+ and `bubblewrap` (0.8+ unless `userns=1`).
-Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `own`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits).
+Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `own`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits), `unsquashfs` from squashfs-tools (AppImages).
 
 ```
 sudo apt install bubblewrap         # or your distro's equivalent
@@ -38,7 +38,7 @@ sudo install -Dm644 completions/sbx.bash /usr/local/share/bash-completion/comple
 sudo install -Dm644 completions/_sbx /usr/local/share/zsh/site-functions/_sbx
 sudo install -Dm644 completions/sbx.fish /usr/local/share/fish/vendor_completions.d/sbx.fish
 sbx desktop --install-menu          # sbx-gui in the app menu
-sbx desktop --install-installer     # right-click a folder or archive: Open With Other Application, Install in sbx
+sbx desktop --install-installer     # right-click a folder, archive or AppImage: Open With Other Application, Install in sbx
 ```
 
 App-menu launchers: `sbx desktop PATTERN` copies the system launchers that match to `~/.local/share/applications` with the program started through sbx, `sbx desktop --remove PATTERN` removes them. PATTERN is a launcher id (`firefox`), a glob over ids (`'myapp*'`) or the program a launcher starts. `--via=PROGRAM` puts PROGRAM in front of each Exec unless it already starts with it, and `--name=NAME` gives them one home and settings name, so a family of launchers (`myapp x.dat`, `notepad`) shares one sandbox: `sbx desktop --name=myapp --via=myapp 'myapp*'`. Launchers starting with `env`, `sh`, `bash` or `VAR=` are skipped under `--via`, with a warning. `--dry-run` shows what would be written or removed and changes nothing; sbx-gui uses it for its preview.
@@ -72,8 +72,8 @@ sbx rebind NAME     accept a moved program as the same one
 sbx export [NAME]   settings as one text file (-o FILE)
 sbx import FILE     load an export back
 sbx link NAME       typing NAME starts it through sbx
-sbx open FILE       run a downloaded program ("Open with")
-sbx install SRC     move a program (folder or archive) to ~/Apps/NAME, menu entry through sbx (--link: terminal command)
+sbx open FILE       run a downloaded program ("Open with"); an AppImage runs once and its unpacked copy is deleted afterwards
+sbx install SRC     move a program (folder, archive or AppImage) to ~/Apps/NAME, menu entry through sbx (--link: terminal command)
 sbx uninstall NAME  remove a program made by sbx install (--trash: its folder goes to the Trash)
 ```
 
@@ -88,6 +88,8 @@ sbx uninstall anki
 ```
 
 The program goes to `~/Apps/NAME` and is shared with it read-only. Its launcher loses the execute bit, so `./launcher` outside sbx fails with "Permission denied" and only sbx can start it (sbx sets the bit for its own run; this works for dynamically linked programs, and static ones keep the bit with a warning). Files the program saves go to its private home. The other files in the folder keep their execute bit, because the program starts them itself inside the sandbox. A folder you install is moved, not copied; an archive is unpacked and left where it is. Nothing in it is run.
+
+A type 2 AppImage installs the same way (`sbx install ~/Downloads/Foo-1.2.3-x86_64.AppImage`; the name is `foo`). It is unpacked by `unsquashfs` in a sandbox with no network and no home, starts through its `AppRun` with `APPDIR` set, and the file you downloaded stays where it is. Installing a newer one over it keeps the program's data. `sbx open Foo.AppImage` runs one without installing it, from a temporary folder that is deleted when the program ends. Run `sbx desktop --install-opener` for "Run in sbx" under Open With; an AppImage you double-click still starts by itself.
 
 | Option | Effect |
 |---|---|

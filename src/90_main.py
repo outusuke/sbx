@@ -16,7 +16,7 @@ def main(argv=None):
     if cmd == "list": return cmd_list(a)
     if cmd == "stop": return cmd_stop(a)
     if cmd == "desktop": return cmd_desktop(a)
-    if cmd == "open": return cmd_open(a)
+    if cmd == "open": return run_appimage_once(a[0]) if len(a) == 1 and appimage_kind(a[0]) == "2" else cmd_open(a)
     if cmd == "show": return cmd_show(a)
     if cmd == "export": return cmd_export(a)
     if cmd == "import": return cmd_import(a)
