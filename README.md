@@ -14,7 +14,7 @@ sbx --net=none --here python3 script.py
 ## Install
 
 Needs Linux, Python 3.8+ and `bubblewrap` (0.8+ unless `userns=1`).
-Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `own`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits), `unsquashfs` from squashfs-tools (AppImages).
+Optional: GTK 4 + libadwaita 1.5 + PyGObject (GUI), `xdg-dbus-proxy` (`portals`, `tray`, `mpris`, `a11y`, `gnome_shell`, `kde`, `talk`, `own`, `bluetooth`, `battery`, `avahi`), `pasta` (`net_private`), `systemd-run` (limits), `unsquashfs` from squashfs-tools (AppImages), `squashfuse` and `fuse3` (`install --compressed`).
 
 ```
 sudo apt install bubblewrap         # or your distro's equivalent
@@ -90,6 +90,8 @@ sbx uninstall anki
 The program goes to `~/Apps/NAME` and is shared with it read-only. Its launcher loses the execute bit, so `./launcher` outside sbx fails with "Permission denied" and only sbx can start it (sbx sets the bit for its own run; this works for dynamically linked programs, and static ones keep the bit with a warning). Files the program saves go to its private home. The other files in the folder keep their execute bit, because the program starts them itself inside the sandbox. A folder you install is moved, not copied; an archive is unpacked and left where it is. Nothing in it is run.
 
 A type 2 AppImage installs the same way (`sbx install ~/Downloads/Foo-1.2.3-x86_64.AppImage`; the name is `foo`). It is unpacked by `unsquashfs` in a sandbox with no network and no home, starts through its `AppRun` with `APPDIR` set, and the file you downloaded stays where it is. Installing a newer one over it keeps the program's data. `sbx open Foo.AppImage` runs one without installing it, from a temporary folder that is deleted when the program ends. Run `sbx desktop --install-opener` for "Run in sbx" under Open With; an AppImage you double-click still starts by itself.
+
+Experimental: `sbx install --compressed Foo.AppImage` keeps the AppImage's compressed image (`~/Apps/.images/NAME.sqfs`) instead of unpacking it, and mounts it on `~/Apps/NAME` with `squashfuse` while the program runs (as you, no root; the last program to end unmounts it). It saves disk space, but your computer reads the image outside the sandbox when it mounts it, so use it only for programs you trust. It needs `squashfuse`, `fusermount3` and access to `/dev/fuse`; `sbx doctor` says what is missing.
 
 | Option | Effect |
 |---|---|

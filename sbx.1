@@ -147,7 +147,7 @@ does for every app\-menu launcher whose Exec line starts NAME; with
 .B \-\-remove
 it takes those out again. Without it, sbx only says when such a launcher exists.
 .TP
-.B sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [\-\-launcher PATH] [\-\-link]
+.B sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [\-\-launcher PATH] [\-\-link] [\-\-compressed]
 Install a downloaded program (an extracted folder, a tar or zip archive, or a type 2 AppImage) so that it only starts through sbx. The program goes to
 .I ~/Apps/NAME
 (a folder moves, an archive is unpacked; NAME defaults to the file name up to its first \-DIGIT). Its launcher, the one program at the top of
@@ -175,7 +175,20 @@ in a sandbox with no network and no home, is started through its
 .B AppRun
 and gets
 .B setenv=APPDIR=~/Apps/NAME
-in its settings file. Not from inside a sandbox.
+in its settings file.
+.B \-\-compressed
+(experimental, AppImages only) keeps the compressed image as
+.I ~/Apps/.images/NAME.sqfs
+instead of unpacking it, and mounts it on
+.I ~/Apps/NAME
+with
+.B squashfuse
+while the program runs, as you and without root. The last program to end unmounts it. The image is read outside the sandbox when it is mounted, so use this only for programs you trust. Needs
+.BR squashfuse ,
+.B fusermount3
+and access to
+.IR /dev/fuse .
+Not from inside a sandbox.
 .TP
 .B sbx uninstall [\-\-yes] [\-\-trash] NAME
 Remove a program made by

@@ -237,6 +237,16 @@ def is_our_install(name, src, dest, link, want_link):
     return not (want_link and os.path.lexists(link) and not is_sbx_link(link))
 
 
+def install_image(src, name, dest):
+    """A compressed install: the squashfs of the AppImage SRC is kept as ~/Apps/.images/NAME.sqfs and mounted on DEST, a new empty folder."""
+    d = f"{APPS}/.images"; os.makedirs(d, exist_ok=True)
+    off, img = appimage_offset(src), f"{d}/{name}.sqfs"
+    progress(f"copying the image of {os.path.basename(src)}...", final=not sys.stderr.isatty())
+    with open(src, "rb") as i, open(img, "wb") as o:
+        i.seek(off); shutil.copyfileobj(i, o, 1 << 20)
+    os.makedirs(dest); mount_squashfs(img, dest)
+
+
 def ensure_appdir(conf, dest):
     """Add setenv=APPDIR=DEST to the settings file CONF unless it sets APPDIR already. True if it added the line."""
     try:
@@ -249,21 +259,22 @@ def ensure_appdir(conf, dest):
 
 
 def cmd_install(a):
-    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
+    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
     it by path outside the sandbox fails, and sbx sets the bit just for its own run); an app-menu entry starts it through sbx. --link also makes
     NAME start it in a terminal (a link in ~/.local/bin, as sbx link does); nothing is put in your PATH without it.
     The program's folder is shared read-only (a settings file, read_only=...). Data goes to its private home, as for any program."""
-    launcher, rest, i, want_link, popup, yes = None, [], 0, False, False, False
+    launcher, rest, i, want_link, popup, yes, compressed = None, [], 0, False, False, False, False
     while i < len(a):
         if a[i] == "--link": want_link = True; i += 1
         elif a[i] == "--notify": popup = True; i += 1
         elif a[i] == "--yes": yes = True; i += 1
+        elif a[i] == "--compressed": compressed = True; i += 1
         elif a[i] == "--launcher":
             if i + 1 >= len(a): die("--launcher needs a path")
             launcher = a[i + 1]; i += 2
-        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
+        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
         else: rest.append(a[i]); i += 1
-    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
+    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
     if popup: return install_with_popup([x for x in a if x != "--notify"], rest[0])
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     if os.geteuid() == 0: die("refusing to run as root")
@@ -271,7 +282,9 @@ def cmd_install(a):
     if not os.path.exists(src): die(f"{rest[0]} not found")
     appimage = appimage_kind(src) if os.path.isfile(src) else None
     if appimage == "1": die("type 1 AppImages are not supported")
-    if appimage and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
+    if compressed and not appimage: die("--compressed works with an AppImage only")
+    if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
+    if appimage and not compressed and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
     name = rest[1] if len(rest) == 2 else guess_name(src)
     if not name or clean(name) != name or name.startswith("sbx") or name in COMMANDS:
         die(f"'{name}' can't be the name of a program" + ("" if len(rest) == 2 else f"; give one: sbx install {rest[0]} NAME"))
@@ -328,6 +341,12 @@ def cmd_install(a):
     try:
         if os.path.isdir(src):
             root = src
+        elif compressed:
+            appimage_offset(src)
+            if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else [])); replace = False
+            install_image(src, name, dest); root = dest
+            bad = link_escapes(root)
+            if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
         else:
             tmp = tempfile.mkdtemp(prefix=".extract.", dir=APPS)
             unpack(src, tmp)
@@ -340,23 +359,29 @@ def cmd_install(a):
             rel = "AppRun"
         else: rel = pick_launcher(root, name, launcher, guessed)
         if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))    # after unpacking, so a bad archive keeps the old one
-        progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
-        if os.path.isdir(src): shutil.move(root, dest)
+        if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
+        if compressed: pass                                                # already mounted on dest
+        elif os.path.isdir(src): shutil.move(root, dest)
         else: os.rename(root, dest)
+    except BaseException:
+        if compressed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
+        raise
     finally:
         if tmp: shutil.rmtree(tmp, ignore_errors=True)
     made_conf = not os.path.exists(conf)
     try:
         print(f"program is in {tilde(dest)}" + (f" (moved from {tilde(src)})" if from_dir else ""))
         main = f"{dest}/{rel}"
-        if elf_interpreter(main):
+        if compressed:
+            print("the program stays in a compressed image, mounted while it runs")
+        elif elf_interpreter(main):
             os.chmod(main, os.stat(main).st_mode & ~0o111)
             print(f"took the execute bit off {rel}: starting it by its path outside sbx now fails; sbx sets the bit for its own run")
         else:
             warn(f"{rel} keeps its execute bit: sbx can only start a program without it if it is a dynamically linked ELF file")
         os.makedirs(INSTALLED, exist_ok=True)
         stamp = archive_stamp(src)
-        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else ""))
+        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.sqfs\n" if compressed else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(dest)}\n")
@@ -372,6 +397,7 @@ def cmd_install(a):
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
+        if compressed: fuse_unmount(dest)
     except BaseException:                                                  # nothing half-installed stays behind
         progress(f"install of {name} failed; undoing it", final=True)
         for p in (f"{INSTALLED}/{name}", f"{user_launchers()}/{name}.desktop") + ((f"{CONF}/apps/{name}.conf",) if made_conf else ()):
@@ -379,6 +405,7 @@ def cmd_install(a):
             except OSError: pass
         remove_icons(name)
         if want_link and is_sbx_link(link): os.unlink(link)
+        if compressed: drop_image(name)
         try:
             if from_dir: shutil.move(dest, src)                         # a folder goes back where it came from
             else: shutil.rmtree(dest, ignore_errors=True)
@@ -419,6 +446,7 @@ def cmd_uninstall(a):
         if not sys.stdin.isatty(): die("not asking without a terminal; add --yes")
         if input(f"{'Move to the Trash' if trash and inside else 'Delete'} {tilde(dest) if inside else 'the install record'} of '{name}', its link and its menu entry? Its private home stays. [y/N] ").strip().lower() not in ("y", "yes"):
             die("nothing deleted", 0)
+    if installed_image(name): drop_image(name)
     if inside and trash:
         try: move_to_trash(dest)
         except OSError as e: die(f"couldn't move {tilde(dest)} to the Trash ({e}); nothing was changed. Without --trash it is deleted instead")

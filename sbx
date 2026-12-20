@@ -1456,14 +1456,25 @@ APPS = f"{HOME}/Apps"                # where `sbx install` puts programs: one fo
 INSTALLED = f"{CONF}/installed"      # one file per installed program (installed/NAME): the full path of its launcher, on the first line
 
 
+def installed_image(name):
+    """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
+    try:
+        with open(f"{INSTALLED}/{name}") as f: lines = f.read().splitlines()
+    except OSError:
+        return None
+    img = next((l[6:] for l in lines[1:] if l.startswith("image=")), None)
+    return img if img and img.startswith("/") and os.path.isfile(img) else None
+
+
 def installed_launcher(name):
-    """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run."""
+    """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run.
+    A compressed install counts as there while its image is, mounted or not."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name): return None
     try:
         with open(f"{INSTALLED}/{name}") as f: p = f.readline().strip()
     except OSError:
         return None
-    return p if p.startswith("/") and os.path.isfile(p) else None
+    return p if p.startswith("/") and (os.path.isfile(p) or installed_image(name)) else None
 
 
 # ---------------------------------------------------------------- what a name belongs to
@@ -2330,6 +2341,90 @@ def stop_program(name):
     return sent
 
 
+# ---------------------------------------------------------------- compressed installs
+def image_tools():
+    """What a compressed install needs and this computer lacks, as short phrases."""
+    out = []
+    if not shutil.which("squashfuse"): out.append(f"squashfuse ({install_hint('squashfuse')})")
+    if not (shutil.which("fusermount3") or shutil.which("fusermount")): out.append(f"fusermount3 ({install_hint('fuse3')})")
+    if not os.access("/dev/fuse", os.R_OK | os.W_OK): out.append("read and write access to /dev/fuse")
+    return out
+
+
+def is_mounted(path):
+    p = os.path.realpath(path)
+    try:
+        with open("/proc/self/mountinfo") as f: return any(line.split()[4].replace("\\040", " ") == p for line in f)
+    except OSError:
+        return os.path.ismount(p)
+
+
+def fuse_unmount(mnt):
+    for tool in ("fusermount3", "fusermount"):
+        fm = shutil.which(tool)
+        if fm:
+            for flag in ("-u", "-uz"):                                     # -uz when something still holds it
+                if subprocess.run([fm, flag, mnt], stderr=subprocess.DEVNULL).returncode == 0: return True
+    return False
+
+
+def mount_squashfs(img, mnt):
+    r = subprocess.run(["squashfuse", img, mnt], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    if r.returncode != 0: die(f"squashfuse couldn't mount {tilde(img)}: {re.sub(r'[\x00-\x1f]', ' ', r.stderr).strip()[-300:]}")
+
+
+def compressed_name(prog):
+    """NAME when PROG is inside ~/Apps/NAME and NAME was installed with --compressed, else None."""
+    p = os.path.abspath(prog)
+    if not p.startswith(APPS + "/"): return None
+    name = p[len(APPS) + 1:].split("/")[0]
+    return name if name and not name.startswith(".") and installed_image(name) else None
+
+
+def mount_image(name):
+    """Mount NAME's image on ~/Apps/NAME if it isn't, and keep a shared lock until release_image. Returns the lock file."""
+    d, mnt, img = f"{APPS}/.images", f"{APPS}/{name}", installed_image(name)
+    if not img: die(f"the compressed image of {name} is gone; install it again")
+    with open(f"{d}/{name}.mount", "a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        if is_mounted(mnt):
+            try: os.listdir(mnt)
+            except OSError: fuse_unmount(mnt)                                # the squashfuse behind it died
+        if not is_mounted(mnt):
+            missing = image_tools()
+            if missing: die(f"{name} is a compressed install and needs: {', '.join(missing)}")
+            os.makedirs(mnt, exist_ok=True)
+            mount_squashfs(img, mnt)
+        users = open(f"{d}/{name}.users", "a")
+        fcntl.flock(users, fcntl.LOCK_SH)
+    return users
+
+
+def release_image(name, users):
+    """Let go of NAME's image; the last program to end unmounts it."""
+    try:
+        with open(f"{APPS}/.images/{name}.mount", "a") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            users.close()
+            with open(f"{APPS}/.images/{name}.users", "a") as u:
+                try: fcntl.flock(u, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError: return                                       # another sbx run still uses it
+                fuse_unmount(f"{APPS}/{name}")
+    except OSError:
+        pass
+
+
+def drop_image(name):
+    """Unmount NAME's image and delete it with its lock files."""
+    mnt = f"{APPS}/{name}"
+    if is_mounted(mnt): fuse_unmount(mnt)
+    for ext in ("sqfs", "mount", "users"):
+        try: os.unlink(f"{APPS}/.images/{name}.{ext}")
+        except OSError: pass
+    try: os.rmdir(f"{APPS}/.images")
+    except OSError: pass
+
+
 # ---------------------------------------------------------------- running it
 
 
@@ -2427,6 +2522,14 @@ def tee_stderr(fd, name, x11_seen=None, out=None):
 
 
 def run(prog, args, opts):
+    name = None if os.environ.get("SBX_ACTIVE") or os.geteuid() == 0 else compressed_name(prog)
+    held = mount_image(name) if name else None
+    try: run_program(prog, args, opts)
+    finally:
+        if held: release_image(name, held)
+
+
+def run_program(prog, args, opts):
     if os.geteuid() == 0: die("refusing to run as root")
     if os.environ.get("SBX_ACTIVE"): die("already inside an sbx sandbox")
     LOG_NAME[0] = clean(opts.get("name") or os.path.basename(prog))      # same name build() will use; from here on warnings and errors are logged too
@@ -2526,7 +2629,7 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "sbx export [NAME|--default|--all] [-o FILE] [--force]  write settings (default: all) as one text file, to stdout or FILE\n"
          "sbx import FILE [--force]               load an export back; --force replaces settings that differ\n"
          "sbx link NAME [--desktop] | --remove NAME [--desktop]  make typing NAME in a terminal start it through sbx (a link in ~/.local/bin); --desktop covers its app-menu launchers too\n"
-         "sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
+         "sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed]  move a downloaded program to ~/Apps/NAME, take the execute bit off its launcher, add an app-menu entry that starts it through sbx (--link: a terminal command too)\n"
          "sbx uninstall [--yes] [--trash] NAME    remove a program made by sbx install, with its link and menu entry; --trash moves its folder to the Trash (its private home stays; see sbx clean)\n"
          "sbx open FILE                          run a downloaded program with sensible defaults (for \"Open with\")\n"
          "sbx desktop [--dry-run] [--name=NAME] [--via=PROGRAM] PATTERN | --remove PATTERN  make launchers start the program through sbx (PATTERN = an id, a glob over ids like 'myapp*', or the program it starts; --via puts PROGRAM in front of each Exec so a family shares one sandbox; --dry-run shows what would be written or removed and changes nothing)\n"
@@ -3363,7 +3466,7 @@ def installed_main(name):
     try:
         with open(f"{INSTALLED}/{name}") as f: main = f.readline().strip()
     except OSError: return None
-    return main if main and os.path.isfile(main) else None
+    return main if main and (os.path.isfile(main) or installed_image(name)) else None
 
 
 def cmd_desktop(a):
@@ -3611,6 +3714,8 @@ def doctor():
     row("OK" if shutil.which("notify-send") else "WARN", "notify-send", "" if shutil.which("notify-send") else f"only needed for the failed-to-start popup: {install_hint('libnotify')}")
     px = shutil.which("xdg-dbus-proxy")
     row("OK" if px else "WARN", "xdg-dbus-proxy", "" if px else f"only needed for portals=1, tray=1, mpris=1, gnome_shell=1, kde=1, a11y=1, talk=, own=, bluetooth=1, battery=1 and avahi=1: {install_hint('xdg-dbus-proxy')}")
+    miss = image_tools()
+    row("WARN" if miss else "OK", "compressed installs", "only needed for sbx install --compressed: " + ", ".join(miss) if miss else "")
     us = shutil.which("unsquashfs")
     row("OK" if us else "WARN", "unsquashfs", "" if us else f"only needed to install or run an AppImage: {install_hint('squashfs-tools')}")
     ps = shutil.which("pasta")
@@ -3893,6 +3998,16 @@ def is_our_install(name, src, dest, link, want_link):
     return not (want_link and os.path.lexists(link) and not is_sbx_link(link))
 
 
+def install_image(src, name, dest):
+    """A compressed install: the squashfs of the AppImage SRC is kept as ~/Apps/.images/NAME.sqfs and mounted on DEST, a new empty folder."""
+    d = f"{APPS}/.images"; os.makedirs(d, exist_ok=True)
+    off, img = appimage_offset(src), f"{d}/{name}.sqfs"
+    progress(f"copying the image of {os.path.basename(src)}...", final=not sys.stderr.isatty())
+    with open(src, "rb") as i, open(img, "wb") as o:
+        i.seek(off); shutil.copyfileobj(i, o, 1 << 20)
+    os.makedirs(dest); mount_squashfs(img, dest)
+
+
 def ensure_appdir(conf, dest):
     """Add setenv=APPDIR=DEST to the settings file CONF unless it sets APPDIR already. True if it added the line."""
     try:
@@ -3905,21 +4020,22 @@ def ensure_appdir(conf, dest):
 
 
 def cmd_install(a):
-    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
+    """sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]: ~/Apps/NAME holds the program; its launcher loses the execute bit (so running
     it by path outside the sandbox fails, and sbx sets the bit just for its own run); an app-menu entry starts it through sbx. --link also makes
     NAME start it in a terminal (a link in ~/.local/bin, as sbx link does); nothing is put in your PATH without it.
     The program's folder is shared read-only (a settings file, read_only=...). Data goes to its private home, as for any program."""
-    launcher, rest, i, want_link, popup, yes = None, [], 0, False, False, False
+    launcher, rest, i, want_link, popup, yes, compressed = None, [], 0, False, False, False, False
     while i < len(a):
         if a[i] == "--link": want_link = True; i += 1
         elif a[i] == "--notify": popup = True; i += 1
         elif a[i] == "--yes": yes = True; i += 1
+        elif a[i] == "--compressed": compressed = True; i += 1
         elif a[i] == "--launcher":
             if i + 1 >= len(a): die("--launcher needs a path")
             launcher = a[i + 1]; i += 2
-        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
+        elif a[i].startswith("-"): die(f"unknown option {a[i]}\nusage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
         else: rest.append(a[i]); i += 1
-    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--yes]")
+    if not 1 <= len(rest) <= 2: die("usage: sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [--launcher PATH] [--link] [--compressed] [--yes]")
     if popup: return install_with_popup([x for x in a if x != "--notify"], rest[0])
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     if os.geteuid() == 0: die("refusing to run as root")
@@ -3927,7 +4043,9 @@ def cmd_install(a):
     if not os.path.exists(src): die(f"{rest[0]} not found")
     appimage = appimage_kind(src) if os.path.isfile(src) else None
     if appimage == "1": die("type 1 AppImages are not supported")
-    if appimage and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
+    if compressed and not appimage: die("--compressed works with an AppImage only")
+    if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
+    if appimage and not compressed and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
     name = rest[1] if len(rest) == 2 else guess_name(src)
     if not name or clean(name) != name or name.startswith("sbx") or name in COMMANDS:
         die(f"'{name}' can't be the name of a program" + ("" if len(rest) == 2 else f"; give one: sbx install {rest[0]} NAME"))
@@ -3984,6 +4102,12 @@ def cmd_install(a):
     try:
         if os.path.isdir(src):
             root = src
+        elif compressed:
+            appimage_offset(src)
+            if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else [])); replace = False
+            install_image(src, name, dest); root = dest
+            bad = link_escapes(root)
+            if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
         else:
             tmp = tempfile.mkdtemp(prefix=".extract.", dir=APPS)
             unpack(src, tmp)
@@ -3996,23 +4120,29 @@ def cmd_install(a):
             rel = "AppRun"
         else: rel = pick_launcher(root, name, launcher, guessed)
         if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))    # after unpacking, so a bad archive keeps the old one
-        progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
-        if os.path.isdir(src): shutil.move(root, dest)
+        if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
+        if compressed: pass                                                # already mounted on dest
+        elif os.path.isdir(src): shutil.move(root, dest)
         else: os.rename(root, dest)
+    except BaseException:
+        if compressed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
+        raise
     finally:
         if tmp: shutil.rmtree(tmp, ignore_errors=True)
     made_conf = not os.path.exists(conf)
     try:
         print(f"program is in {tilde(dest)}" + (f" (moved from {tilde(src)})" if from_dir else ""))
         main = f"{dest}/{rel}"
-        if elf_interpreter(main):
+        if compressed:
+            print("the program stays in a compressed image, mounted while it runs")
+        elif elf_interpreter(main):
             os.chmod(main, os.stat(main).st_mode & ~0o111)
             print(f"took the execute bit off {rel}: starting it by its path outside sbx now fails; sbx sets the bit for its own run")
         else:
             warn(f"{rel} keeps its execute bit: sbx can only start a program without it if it is a dynamically linked ELF file")
         os.makedirs(INSTALLED, exist_ok=True)
         stamp = archive_stamp(src)
-        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else ""))
+        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.sqfs\n" if compressed else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(dest)}\n")
@@ -4028,6 +4158,7 @@ def cmd_install(a):
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
+        if compressed: fuse_unmount(dest)
     except BaseException:                                                  # nothing half-installed stays behind
         progress(f"install of {name} failed; undoing it", final=True)
         for p in (f"{INSTALLED}/{name}", f"{user_launchers()}/{name}.desktop") + ((f"{CONF}/apps/{name}.conf",) if made_conf else ()):
@@ -4035,6 +4166,7 @@ def cmd_install(a):
             except OSError: pass
         remove_icons(name)
         if want_link and is_sbx_link(link): os.unlink(link)
+        if compressed: drop_image(name)
         try:
             if from_dir: shutil.move(dest, src)                         # a folder goes back where it came from
             else: shutil.rmtree(dest, ignore_errors=True)
@@ -4075,6 +4207,7 @@ def cmd_uninstall(a):
         if not sys.stdin.isatty(): die("not asking without a terminal; add --yes")
         if input(f"{'Move to the Trash' if trash and inside else 'Delete'} {tilde(dest) if inside else 'the install record'} of '{name}', its link and its menu entry? Its private home stays. [y/N] ").strip().lower() not in ("y", "yes"):
             die("nothing deleted", 0)
+    if installed_image(name): drop_image(name)
     if inside and trash:
         try: move_to_trash(dest)
         except OSError as e: die(f"couldn't move {tilde(dest)} to the Trash ({e}); nothing was changed. Without --trash it is deleted instead")

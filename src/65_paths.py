@@ -154,11 +154,22 @@ APPS = f"{HOME}/Apps"                # where `sbx install` puts programs: one fo
 INSTALLED = f"{CONF}/installed"      # one file per installed program (installed/NAME): the full path of its launcher, on the first line
 
 
+def installed_image(name):
+    """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
+    try:
+        with open(f"{INSTALLED}/{name}") as f: lines = f.read().splitlines()
+    except OSError:
+        return None
+    img = next((l[6:] for l in lines[1:] if l.startswith("image=")), None)
+    return img if img and img.startswith("/") and os.path.isfile(img) else None
+
+
 def installed_launcher(name):
-    """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run."""
+    """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run.
+    A compressed install counts as there while its image is, mounted or not."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name): return None
     try:
         with open(f"{INSTALLED}/{name}") as f: p = f.readline().strip()
     except OSError:
         return None
-    return p if p.startswith("/") and os.path.isfile(p) else None
+    return p if p.startswith("/") and (os.path.isfile(p) or installed_image(name)) else None

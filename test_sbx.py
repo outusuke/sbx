@@ -3051,6 +3051,45 @@ class Install(unittest.TestCase):
         self.assertEqual(os.listdir(f"{self.home}/.cache/sbx"), [], "the unpacked folder is gone"); self.assertTrue(os.path.exists(ai))
         self.assertFalse(os.path.exists(f"{self.home}/.config/sbx/installed"), "nothing was installed")
 
+    def fuse_or_skip(self):
+        if self.S["image_tools"](): self.skipTest("needs squashfuse, fusermount3 and /dev/fuse")
+
+    def test_a_compressed_install_keeps_the_image_and_mounts_it_while_something_uses_it(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"
+        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err)
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.sqfs")); self.assertEqual(os.listdir(app), [], "not mounted when nothing runs")
+        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.read().splitlines()[2], f"image={h}/Apps/.images/foo.sqfs")
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
+        self.assertEqual(S["installed_launcher"]("foo"), f"{app}/AppRun", "an unmounted compressed install still counts as installed")
+        one = S["mount_image"]("foo"); two = S["mount_image"]("foo")
+        self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(S["is_mounted"](app))
+        S["release_image"]("foo", one); self.assertTrue(S["is_mounted"](app), "the second user still has it")
+        S["release_image"]("foo", two); self.assertFalse(S["is_mounted"](app)); self.assertEqual(os.listdir(app), [])
+        code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err); self.assertIn("already installed", out)
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
+        self.assertFalse(os.path.lexists(app)); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
+
+    def test_running_a_compressed_install_mounts_it_first_and_unmounts_it_after(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"; seen = []
+        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
+        S["run_program"] = lambda prog, args, opts: seen.append((os.path.isfile(prog), S["is_mounted"](app))) or sys.exit(7)
+        with mock.patch.dict(os.environ, {"SBX_ACTIVE": ""}), mock.patch.object(os, "geteuid", return_value=1000):
+            os.environ.pop("SBX_ACTIVE")
+            with self.assertRaises(SystemExit) as cm: S["run"](f"{app}/AppRun", [], {})
+        self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](app))
+
+    def test_a_compressed_install_that_cannot_be_made_leaves_nothing_behind(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        code, _, err = self.call("cmd_install", self.appimage("noapprun-1.0.AppImage", files={"x.txt": b"x"}), "--compressed")
+        self.assertEqual(code, 1); self.assertIn("no AppRun", err)
+        self.assertFalse(os.path.lexists(f"{h}/Apps/noapprun")); self.assertFalse(os.path.lexists(f"{h}/Apps/.images")); self.assertFalse(os.path.exists(f"{h}/.config/sbx/installed"))
+        _, tar = self.program(); code, _, err = self.call("cmd_install", tar, "--compressed")
+        self.assertEqual(code, 1); self.assertIn("AppImage only", err)
+        S["image_tools"] = lambda: ["squashfuse (sudo apt install squashfuse)"]
+        code, _, err = self.call("cmd_install", self.appimage(), "--compressed"); self.assertEqual(code, 1); self.assertIn("compressed install needs", err)
+
     def test_open_with_offers_appimages_to_run_and_install(self):
         for k in ("INSTALLER_MIMES", "OPENER_LISTED"):
             self.assertIn("application/vnd.appimage", self.S[k]); self.assertIn("application/x-iso9660-appimage", self.S[k])

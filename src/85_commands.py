@@ -689,7 +689,7 @@ def installed_main(name):
     try:
         with open(f"{INSTALLED}/{name}") as f: main = f.readline().strip()
     except OSError: return None
-    return main if main and os.path.isfile(main) else None
+    return main if main and (os.path.isfile(main) or installed_image(name)) else None
 
 
 def cmd_desktop(a):
@@ -937,6 +937,8 @@ def doctor():
     row("OK" if shutil.which("notify-send") else "WARN", "notify-send", "" if shutil.which("notify-send") else f"only needed for the failed-to-start popup: {install_hint('libnotify')}")
     px = shutil.which("xdg-dbus-proxy")
     row("OK" if px else "WARN", "xdg-dbus-proxy", "" if px else f"only needed for portals=1, tray=1, mpris=1, gnome_shell=1, kde=1, a11y=1, talk=, own=, bluetooth=1, battery=1 and avahi=1: {install_hint('xdg-dbus-proxy')}")
+    miss = image_tools()
+    row("WARN" if miss else "OK", "compressed installs", "only needed for sbx install --compressed: " + ", ".join(miss) if miss else "")
     us = shutil.which("unsquashfs")
     row("OK" if us else "WARN", "unsquashfs", "" if us else f"only needed to install or run an AppImage: {install_hint('squashfs-tools')}")
     ps = shutil.which("pasta")
