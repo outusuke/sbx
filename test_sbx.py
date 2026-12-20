@@ -2972,7 +2972,7 @@ class Install(unittest.TestCase):
         self.S["warn"] = self.warned.append
         self.S["ask_about_same_name"] = lambda n, o: True                                              # (the real ones may open a dialog)
         self.S["ask_to_install"] = lambda n, s, d: True
-        self.real_image_tools = self.S["image_tools"]
+        self.real_image_tools, self.real_ask_to_install = self.S["image_tools"], self.S["ask_to_install"]
         self.S["ask_to_rename"] = lambda n, alt: None                                                  # nothing can ask: tests that want a rename set their own
         self.dl = f"{self.tmp}/dl"; os.makedirs(self.dl)
 
@@ -3148,6 +3148,16 @@ class Install(unittest.TestCase):
         os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True
         code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
+
+    def test_the_install_question_says_whether_it_stays_compressed(self):
+        S = self.S; ai = self.appimage(); seen = []
+        S["ask_to_install"] = self.real_ask_to_install
+        S["ask_without_terminal"] = lambda q, t, ok: seen.append(q) or True
+        S["image_tools"] = lambda: []
+        S["compressed_by_default"] = lambda: False; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        S["compressed_by_default"] = lambda: True; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        S["image_tools"] = lambda: ["squashfuse"]; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        self.assertIn("unpacked to", seen[0]); self.assertIn("stay compressed", seen[1]); self.assertIn("unpacked to", seen[2], "no tools: it unpacks")
 
     def test_the_question_dialog_is_titled_with_the_program(self):
         S = self.S; seen = []

@@ -196,9 +196,10 @@ def ask_about_same_name(name, other):
 def ask_to_install(name, src, dest):
     """The question before a normal install started from the file manager (on a terminal you typed the command, so nothing is asked).
     True = install. Where nothing can ask, it installs, as before."""
-    what = "unpacked to" if appimage_kind(src) else "moved to"
-    q = f"{os.path.basename(src)} will be {what} {tilde(dest)} and start only through sbx.\nAn entry is added to your app menu."
-    got = ask_without_terminal(q, f"Install {name}?", "Install")
+    base = os.path.basename(src)
+    if appimage_kind(src) and compressed_by_default() and not image_tools(): q = f"{base} will stay compressed, mounted on {tilde(dest)} while it runs, and start only through sbx."
+    else: q = f"{base} will be {'unpacked to' if appimage_kind(src) else 'moved to'} {tilde(dest)} and start only through sbx."
+    got = ask_without_terminal(q + "\nAn entry is added to your app menu.", f"Install {name}?", "Install")
     return True if got is None else got
 
 
