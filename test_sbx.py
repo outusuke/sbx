@@ -2997,12 +2997,13 @@ class Install(unittest.TestCase):
         os.chmod(f"{self.inst}/sbx", 0o755)
         self.S = load_sbx()
         self.S.update(HOME=self.home, CONF=f"{self.home}/.config/sbx", HOMES=f"{self.home}/.sbx-homes", APPS=f"{self.home}/Apps",
-                      INSTALLED=f"{self.home}/.config/sbx/installed", ICON_THEME=f"{self.home}/.local/share/icons/hicolor")
+                      INSTALLED=f"{self.home}/.config/sbx/installed", ICON_THEME=f"{self.home}/.local/share/icons/hicolor",
+                      COMPRESS_FLAG=f"{self.home}/.config/sbx/compressed-installs")
         self.warned = []
         self.S["warn"] = self.warned.append
         self.S["ask_about_same_name"] = lambda n, o: True                                              # (the real ones may open a dialog)
-        self.S["ask_to_install"] = lambda n, s, d: True
         self.real_image_tools, self.real_ask_to_install = self.S["image_tools"], self.S["ask_to_install"]
+        self.S["ask_to_install"] = lambda n, s, d: True
         self.S["ask_to_rename"] = lambda n, alt: None                                                  # nothing can ask: tests that want a rename set their own
         self.dl = f"{self.tmp}/dl"; os.makedirs(self.dl)
 
@@ -3067,7 +3068,7 @@ class Install(unittest.TestCase):
         code, out, err = self.call("cmd_install", ai)
         self.assertIsNone(code, err)
         app = f"{h}/Apps/foo"
-        self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(os.path.isfile(f"{app}/usr/share/foo.txt"))
+        self.assertTrue(os.stat(f"{app}/AppRun").st_mode & 0o111); self.assertTrue(os.path.isfile(f"{app}/usr/share/foo.txt"))
         with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
         with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.readline(), f"{app}/AppRun\n")
         with open(f"{h}/.local/share/applications/foo.desktop") as f: self.assertIn(f"Exec={self.inst}/sbx --name=foo {app}/AppRun %U", f.read())
@@ -3104,7 +3105,7 @@ class Install(unittest.TestCase):
 
     def test_run_once_unpacks_to_a_temporary_folder_and_deletes_it(self):
         S = self.S; ai = self.appimage(); seen = []
-        def fake_open(a, name=None, extra=()):
+        def fake_open(a, name=None, extra=(), args=()):
             seen.append((a[0], name, extra, os.path.isfile(a[0]), os.path.dirname(a[0])))
             sys.exit(3)
         S["cmd_open"] = fake_open
@@ -3176,6 +3177,7 @@ class Install(unittest.TestCase):
         self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
         self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
         os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True
+        S["move_to_trash"] = shutil.rmtree                                 # gio will not trash inside /tmp
         code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
 
@@ -3446,6 +3448,7 @@ class Install(unittest.TestCase):
         folder, _ = self.program(top="firefox-1.0", files={"firefox": (self.dynamic_elf(), 0o755), "browser/chrome/icons/default/default128.png": (png, 0o644),
                                                            "browser/chrome/icons/default/default16.png": (png[:16] + struct.pack(">II", 16, 16) + b"\0" * 8, 0o644)})
         self.S["ICON_THEME"] = f"{h}/.local/share/icons/hicolor"
+        self.S["running"] = lambda n: False                                                           # a real firefox may be running
         code, out, err = self.call("cmd_install", folder, "firefox"); self.assertIsNone(code, err)
         with open(f"{h}/.local/share/applications/firefox.desktop") as fh: self.assertIn("Icon=sbx-firefox\n", fh.read())
         self.assertTrue(os.path.isfile(f"{h}/.local/share/icons/hicolor/128x128/apps/sbx-firefox.png"))
@@ -6110,6 +6113,16 @@ class Isolation(unittest.TestCase):
             if marker.split()[1] in line: alive.append(p)
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
+    def processes_with(self, text):
+        found = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit(): continue
+            try:
+                with open(f"/proc/{p}/cmdline", "rb") as f: line = f.read().decode(errors="replace")
+            except OSError: continue                                  # it ended between the listing and the read
+            if text in line: found.append(p)
+        return found
+
     def test_leftovers_that_are_still_running_get_a_sigterm_to_save_before_the_sigkill(self):
         linger = load_sbx()["LINGER_GRACE"]
         saver = "trap 'echo saved > \"$HOME/saved\"; exit 0' TERM; sleep 61.5 & wait"        # saves only on SIGTERM
@@ -6119,7 +6132,7 @@ class Isolation(unittest.TestCase):
         took, home = self.leftover("deaf", "trap '' TERM; sleep 61.7", "--linger=5")  # needs the SIGKILL
         stop = load_sbx()["STOP_GRACE"]
         self.assertGreaterEqual(took, linger + stop - 0.5); self.assertLess(took, linger + stop + 5)
-        alive = [p for p in os.listdir("/proc") if p.isdigit() and "61.7" in open(f"/proc/{p}/cmdline", "rb").read().decode(errors="replace")]
+        alive = self.processes_with("61.7")
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
     def test_leftovers_get_their_sigterm_to_save_under_a_private_network_too(self):
@@ -6141,7 +6154,7 @@ class Isolation(unittest.TestCase):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.5); t = time.time(); p.send_signal(signal.SIGTERM); p.wait(timeout=20)
         self.assertLess(time.time() - t, load_sbx()["LINGER_GRACE"] + 1)
-        alive = [x for x in os.listdir("/proc") if x.isdigit() and "61.9" in open(f"/proc/{x}/cmdline", "rb").read().decode(errors="replace")]
+        alive = self.processes_with("61.9")
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
     def test_a_program_that_leaves_nothing_behind_does_not_wait(self):
