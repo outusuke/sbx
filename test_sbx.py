@@ -2546,6 +2546,18 @@ class Units(unittest.TestCase):
         out = tree({"x.png": png}); d = tree({"foo.desktop": desk}, [("foo.png", f"{out}/x.png")])
         self.assertEqual(S["find_icon"](d, "foo"), "foo", "a link out of the folder is not followed")
 
+    def test_a_run_once_copy_never_becomes_the_origin_of_a_name(self):
+        S = self.S; d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True); S["CONF"] = f"{d}/conf"
+        once = lambda n: f"{d}/cache/sbx/once.{n}/root/AppRun"; real = f"{d}/Apps/foo/AppRun"
+        for p in (once("a"), once("b"), real):
+            os.makedirs(os.path.dirname(p)); open(p, "w").write("same")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": f"{d}/cache"}):
+            S["check_origin"]("foo", once("a")); self.assertIsNone(S["read_origin"]("foo"))
+            S["write_origin"]("foo", once("a"))                                          # what an older version left behind
+            S["check_origin"]("foo", once("b")); self.assertIsNone(S["read_origin"]("foo"), "the stale record is dropped")
+            S["check_origin"]("foo", real); self.assertEqual(S["read_origin"]("foo")[0], real)
+            S["check_origin"]("foo", once("a")); self.assertEqual(S["read_origin"]("foo")[0], real, "same program, still owned by the real file")
+
     def test_exit_codes(self):
         e = self.S["exit_code"]
         self.assertEqual([e(0), e(3), e(-15), e(-9)], [0, 3, 143, 137])

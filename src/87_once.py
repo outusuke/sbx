@@ -9,7 +9,7 @@ def run_appimage_once(f, args=()):
     f = os.path.abspath(f)
     name = guess_name(f)
     if not name or clean(name) != name: die(f"'{os.path.basename(f)}' can't be turned into a program name; rename the file")
-    base = f"{os.environ.get('XDG_CACHE_HOME') or HOME + '/.cache'}/sbx"
+    base = once_folder()
     os.makedirs(base, mode=0o700, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="once.", dir=base)
     try:

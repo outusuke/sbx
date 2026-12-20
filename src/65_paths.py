@@ -154,6 +154,14 @@ APPS = f"{HOME}/Apps"                # where `sbx install` puts programs: one fo
 INSTALLED = f"{CONF}/installed"      # one file per installed program (installed/NAME): the full path of its launcher, on the first line
 
 
+def once_folder():
+    return os.path.realpath(f"{os.environ.get('XDG_CACHE_HOME') or HOME + '/.cache'}/sbx")
+
+
+def in_once(path):
+    return path.startswith(once_folder() + "/once.")
+
+
 def installed_image(name):
     """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
     try:
