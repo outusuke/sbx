@@ -22,6 +22,14 @@ sudo install -m755 sbx sbx-gui sbx-selftest sbx-report /usr/local/bin/
 sbx doctor                          # checks everything works
 ```
 
+Packages for Debian/Ubuntu, Fedora and Arch are attached to each [release](https://github.com/outusuke/sbx/releases):
+
+```
+sudo apt install ./sbx_*_all.deb
+sudo dnf install ./sbx-*.noarch.rpm
+sudo pacman -U sbx-*-any.pkg.tar.zst
+```
+
 Man page and completions:
 
 ```
