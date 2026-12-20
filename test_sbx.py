@@ -2528,6 +2528,24 @@ class Units(unittest.TestCase):
             self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx")[0], "no name, no program page to open")
         with mock.patch.dict(S, {"root_owned_gui": lambda: None}): self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")[0])
 
+    def test_find_icon_follows_inner_links_and_reads_hicolor_and_diricon(self):
+        S = self.S; png = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 256, 256) + b"\0" * 8
+        desk, deep = b"[Desktop Entry]\nIcon=foo\n", "usr/share/icons/hicolor/256x256/apps/foo.png"
+
+        def tree(files, links=()):
+            d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+            for p, data in files.items():
+                os.makedirs(os.path.dirname(f"{d}/{p}"), exist_ok=True)
+                with open(f"{d}/{p}", "wb") as fh: fh.write(data)
+            for p, to in links: os.symlink(to, f"{d}/{p}")
+            return d
+        d = tree({"foo.desktop": desk, deep: png}, [("foo.png", deep)])
+        self.assertEqual(os.path.realpath(S["find_icon"](d, "foo")), os.path.realpath(f"{d}/{deep}"), "a link that stays in the folder")
+        d = tree({"foo.desktop": desk, deep: png}); self.assertEqual(S["find_icon"](d, "foo"), f"{d}/{deep}", "only in hicolor")
+        d = tree({"foo.desktop": desk, ".DirIcon": png}); self.assertEqual(S["find_icon"](d, "foo"), f"{d}/.DirIcon")
+        out = tree({"x.png": png}); d = tree({"foo.desktop": desk}, [("foo.png", f"{out}/x.png")])
+        self.assertEqual(S["find_icon"](d, "foo"), "foo", "a link out of the folder is not followed")
+
     def test_exit_codes(self):
         e = self.S["exit_code"]
         self.assertEqual([e(0), e(3), e(-15), e(-9)], [0, 3, 143, 137])
