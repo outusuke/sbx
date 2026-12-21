@@ -2569,6 +2569,10 @@ class Units(unittest.TestCase):
     def test_the_install_or_run_once_dialog(self):
         S = self.S
         run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        with mock.patch.dict(S, {"ask_in_window": lambda n: "cancel"}): self.assertIsNone(S["ask_install_or_once"]("Foo"))
+        with mock.patch.dict(S, {"ask_in_window": lambda n: "always"}): self.assertEqual(S["ask_install_or_once"]("Foo"), "always")
+        S["ask_in_window"], keep = lambda n: None, S["ask_in_window"]
+        self.addCleanup(S.__setitem__, "ask_in_window", keep)
         with mock.patch.object(S["subprocess"], "run", run), mock.patch.object(S["shutil"], "which", lambda t: t if t == "zenity" else None):
             self.assertEqual(S["ask_install_or_once"]("Foo"), "install")
             for out, want in (("Run once\n", "once"), ("Run once, don't ask again\n", "always"), ("", None)):
@@ -2577,6 +2581,21 @@ class Units(unittest.TestCase):
             for rc, want in ((0, "install"), (1, "once"), (2, None)):
                 run.return_value = subprocess.CompletedProcess([], rc, "", ""); self.assertEqual(S["ask_install_or_once"]("Foo"), want)
         with mock.patch.object(S["shutil"], "which", lambda t: None): self.assertEqual(S["ask_install_or_once"]("Foo"), "once", "no dialog: run once, as before")
+
+    def test_the_question_is_asked_in_sbx_gui_only_when_it_is_root_owned(self):
+        S = self.S
+        fake = types.SimpleNamespace(st_uid=0, st_mode=0o100755)
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "once\n", ""))
+        with mock.patch.object(S["os"], "stat", lambda p: fake), mock.patch.object(S["subprocess"], "run", run):
+            self.assertEqual(S["ask_in_window"]("foo"), "once")
+            self.assertEqual(run.call_args[0][0], ["/usr/local/bin/sbx-gui", "--ask-appimage", "foo"])
+            run.return_value = subprocess.CompletedProcess([], 1, "once\n", ""); self.assertIsNone(S["ask_in_window"]("foo"), "a crash falls back to the old dialog")
+            run.return_value = subprocess.CompletedProcess([], 0, "nonsense\n", ""); self.assertIsNone(S["ask_in_window"]("foo"))
+            run.side_effect = subprocess.TimeoutExpired("sbx-gui", 300); self.assertEqual(S["ask_in_window"]("foo"), "cancel")
+        for st in (types.SimpleNamespace(st_uid=1000, st_mode=0o100755), types.SimpleNamespace(st_uid=0, st_mode=0o100775)):
+            run.reset_mock(); run.side_effect = None
+            with mock.patch.object(S["os"], "stat", lambda p, st=st: st), mock.patch.object(S["subprocess"], "run", run): self.assertIsNone(S["ask_in_window"]("foo"))
+            run.assert_not_called()
 
     def test_appimage_is_documented_and_completed(self):
         with open(f"{HERE}/sbx.1") as f: man = f.read()

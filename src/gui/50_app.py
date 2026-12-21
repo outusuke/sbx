@@ -45,5 +45,10 @@ if __name__ == "__main__":
             except (OSError, subprocess.SubprocessError) as e: sys.exit(f"sbx-gui: {getattr(e, 'strerror', None) or e}")
             print(f"wrote {tilde(MENU_DESKTOP)}" if on else "removed sbx from the app menu")
             sys.exit(0)
+    if sys.argv[1:2] == ["--ask-appimage"] and len(sys.argv) == 3 and NAME_RE.match(sys.argv[2]):      # no settings, just the question
+        ask = AskApp(sys.argv[2])
+        ask.run([sys.argv[0]])
+        print(ask.choice)
+        sys.exit(0)
     load_schema()
     sys.exit(App().run(sys.argv))

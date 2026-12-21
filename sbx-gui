@@ -2925,6 +2925,56 @@ class Win(Adw.ApplicationWindow):
         self.toasts.add_toast(Adw.Toast(title="Moved to the Trash"))
 
 
+class AskWin(Adw.ApplicationWindow):
+    def __init__(self, app, name):
+        super().__init__(application=app, title=name, resizable=False, default_width=440)
+        self.app = app
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
+        head = Gtk.Label(label=f"Install {name}?", wrap=True, justify=Gtk.Justification.CENTER, css_classes=["title-2"])
+        body = Gtk.Label(label="It runs in the sbx sandbox. Install keeps it in ~/Apps and adds it to your app menu; Run once starts it from a "
+                         "temporary copy that is deleted afterwards.", wrap=True, justify=Gtk.Justification.CENTER)
+        self.skip = Gtk.CheckButton()
+        row = Adw.ActionRow(title=f"Don't ask again for {name}", subtitle="Double-clicking this AppImage will run it once straight away. "
+                            "Undo with: sbx appimage ask reset")
+        row.add_prefix(self.skip); row.set_activatable_widget(self.skip)
+        card = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"], margin_top=6, margin_bottom=6)
+        card.append(row)
+        box.append(head); box.append(body); box.append(card)
+        install = Gtk.Button(label="Install", css_classes=["suggested-action", "pill"])
+        once = Gtk.Button(label="Run once", css_classes=["pill"])
+        cancel = Gtk.Button(label="Cancel", css_classes=["pill"])
+        install.connect("clicked", lambda *_: self.pick("install"))
+        once.connect("clicked", lambda *_: self.pick("always" if self.skip.get_active() else "once"))
+        cancel.connect("clicked", lambda *_: self.pick("cancel"))
+        for b in (install, once, cancel): box.append(b)
+        bar = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False, title_widget=Gtk.Label(label=""))
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(bar)
+        self.set_content(view)
+        self.set_default_widget(install)
+        install.grab_focus()
+        esc = Gtk.ShortcutController()
+        esc.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("Escape"), action=Gtk.CallbackAction.new(lambda *_: self.pick("cancel") or True)))
+        self.add_controller(esc)
+
+    def pick(self, choice):
+        self.app.choice = choice
+        self.close()
+
+
+class AskApp(Adw.Application):
+    def __init__(self, name):
+        super().__init__(application_id="org.sbx.Gui.Ask", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.name, self.choice = name, "cancel"
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        use_window_icon()
+
+    def do_activate(self):
+        AskWin(self, self.name).present()
+
+
 def parse_args(argv):
     """argv without the program name -> (target, trouble): sbx-gui NAME opens that program, --default the defaults,
     --log [NAME] the log. target False = main page; trouble None = no log page, "" = all programs, else a program name."""
@@ -2969,5 +3019,10 @@ if __name__ == "__main__":
             except (OSError, subprocess.SubprocessError) as e: sys.exit(f"sbx-gui: {getattr(e, 'strerror', None) or e}")
             print(f"wrote {tilde(MENU_DESKTOP)}" if on else "removed sbx from the app menu")
             sys.exit(0)
+    if sys.argv[1:2] == ["--ask-appimage"] and len(sys.argv) == 3 and NAME_RE.match(sys.argv[2]):      # no settings, just the question
+        ask = AskApp(sys.argv[2])
+        ask.run([sys.argv[0]])
+        print(ask.choice)
+        sys.exit(0)
     load_schema()
     sys.exit(App().run(sys.argv))
