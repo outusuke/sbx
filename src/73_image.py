@@ -37,7 +37,9 @@ def fuse_unmount(mnt):
 
 def mount_squashfs(img, mnt):
     r = subprocess.run(["squashfuse", img, mnt], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
-    if r.returncode != 0: die(f"squashfuse couldn't mount {tilde(img)}: {re.sub(r'[\x00-\x1f]', ' ', r.stderr).strip()[-300:]}")
+    if r.returncode != 0:
+        why = re.sub(r"[\x00-\x1f]", " ", r.stderr).strip()[-300:]
+        die(f"squashfuse couldn't mount {tilde(img)}: {why}")
 
 
 def compressed_name(prog):
