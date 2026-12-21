@@ -4083,7 +4083,7 @@ def ask_to_install(name, src, dest):
     """The question before a normal install started from the file manager (on a terminal you typed the command, so nothing is asked).
     True = install. Where nothing can ask, it installs, as before."""
     base = os.path.basename(src)
-    if appimage_kind(src) and compressed_by_default() and not image_tools(): q = f"{base} will stay compressed, mounted on {tilde(dest)} while it runs, and start only through sbx."
+    if appimage_kind(src) and compressed_by_default() and not image_tools(): q = f"{base} will move into sbx and stay compressed, mounted on {tilde(dest)} while it runs. It starts only through sbx."
     else: q = f"{base} will be {'unpacked to' if appimage_kind(src) else 'moved to'} {tilde(dest)} and start only through sbx."
     got = ask_without_terminal(q + "\nAn entry is added to your app menu.", f"Install {name}?", "Install")
     return True if got is None else got
@@ -4134,17 +4134,31 @@ def copy_image(src, name):
     return new
 
 
-def give_back_image(name, updating):
-    """Called before a compressed install goes, so the only copy of its AppImage is never deleted. Returns what to tell the person."""
+def can_move(src):
+    """False for a symlink, a read-only folder, or a file on a removable or network drive: those are copied."""
+    folder = os.path.dirname(os.path.abspath(src))
+    if os.path.islink(src) or not os.access(folder, os.W_OK) or os.path.realpath(src).startswith(("/media/", "/run/media/", "/mnt/")): return False
+    try:
+        with open("/proc/self/mountinfo") as f: mounts = [l.split() for l in f]
+    except OSError:
+        return False
+    real = os.path.realpath(src)
+    under = [m for m in mounts if real.startswith(m[4].replace("\\040", " ").rstrip("/") + "/")]
+    fstype = ""
+    if under:
+        top = max(reversed(under), key=lambda m: len(m[4]))
+        fstype = top[top.index("-") + 1]
+    return not fstype.startswith(("nfs", "cifs", "smb", "fuse", "9p"))
+
+
+def trash_image(name):
+    """Called before a compressed install goes: its AppImage ends up in the Trash, never deleted. Returns what to tell the person."""
     img, origin = installed_image(name), installed_value(name, "origin")
     if origin and os.path.isfile(origin) and filecmp.cmp(origin, img, shallow=False): return ""
-    bare = img.endswith(".sqfs")
-    if bare or updating:
-        try: move_to_trash(img); return f"moved {tilde(img)} to the Trash"
-        except OSError: pass
+    # back to its old path first, so the Trash's Restore returns it there and not to a hidden folder
     folder = os.path.dirname(origin) if origin else ""
     if not os.path.isdir(folder): folder = f"{HOME}/Downloads"
-    stem, ext = os.path.splitext(os.path.basename(origin) if origin and not bare else os.path.basename(img))
+    stem, ext = os.path.splitext(os.path.basename(origin or img))
     target, n = f"{folder}/{stem}{ext}", 1
     while os.path.lexists(target): n += 1; target = f"{folder}/{stem}-{n}{ext}"
     try:
@@ -4154,7 +4168,9 @@ def give_back_image(name, updating):
         if os.path.isfile(img) and os.path.lexists(target): os.unlink(target)
         die(f"couldn't move the AppImage of {name} to {tilde(folder)} ({e.strerror or e}); nothing was removed")
     os.chmod(target, 0o644)
-    return f"kept your AppImage: {tilde(target)}"
+    try: move_to_trash(target)
+    except OSError: return f"AppImage kept at {tilde(target)} (it couldn't be moved to the Trash)"
+    return f"AppImage moved to the Trash: {os.path.basename(target)}"
 
 
 def ensure_appdir(conf, dest):
@@ -4257,8 +4273,7 @@ def cmd_install(a):
     placed = False                                                          # until then an older install must survive a failure
 
     def remove_old():
-        flags = ["--trash"] if shutil.which("gio") else []
-        cmd_uninstall([name, "--yes"] + flags + (["--update"] if installed_image(name) else []))
+        cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))
     try:
         if os.path.isdir(src):
             root = src
@@ -4330,7 +4345,11 @@ def cmd_install(a):
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
-        if compressed: fuse_unmount(dest)
+        if compressed:
+            fuse_unmount(dest)
+            # last step, so a failed install never touches the download
+            if can_move(src) and filecmp.cmp(src, f"{APPS}/.images/{name}.AppImage", shallow=False):
+                os.unlink(src); print(f"moved {tilde(src)} into sbx; uninstalling puts it in the Trash")
     except BaseException:                                                  # nothing half-installed stays behind
         progress(f"install of {name} failed; undoing it", final=True)
         for p in (f"{INSTALLED}/{name}", f"{user_launchers()}/{name}.desktop") + ((f"{CONF}/apps/{name}.conf",) if made_conf else ()):
@@ -4363,8 +4382,8 @@ def cmd_uninstall(a):
     """sbx uninstall [--yes] [--trash] NAME: remove a program made by sbx install, with its link, menu entry and install record. Its folder
     is deleted, or with --trash moved to the Trash (restorable). Its private home (what it saved) and its settings file stay; sbx clean NAME
     and sbx reset NAME remove those."""
-    yes, trash, updating = "--yes" in a, "--trash" in a, "--update" in a
-    a = [x for x in a if x not in ("--yes", "--trash", "--update")]
+    yes, trash = "--yes" in a, "--trash" in a
+    a = [x for x in a if x not in ("--yes", "--trash")]
     if len(a) != 1 or a[0].startswith("-"): die("usage: sbx uninstall [--yes] [--trash] NAME")
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     name = a[0]
@@ -4382,7 +4401,7 @@ def cmd_uninstall(a):
     image = installed_image(name)
     if image:
         if is_mounted(dest): fuse_unmount(dest)
-        note = give_back_image(name, updating)
+        note = trash_image(name)
         drop_image(name)
         if note: print(note)
         if os.path.isdir(dest) and not os.listdir(dest): os.rmdir(dest); inside = False     # only the empty mount point

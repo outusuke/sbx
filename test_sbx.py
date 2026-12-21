@@ -3258,7 +3258,7 @@ class Install(unittest.TestCase):
         self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(S["is_mounted"](app))
         S["release_image"]("foo", one); self.assertTrue(S["is_mounted"](app), "the second user still has it")
         S["release_image"]("foo", two); self.assertFalse(S["is_mounted"](app)); self.assertEqual(os.listdir(app), [])
-        code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err); self.assertIn("already installed", out)
+        self.assertFalse(os.path.exists(ai), "moved, not copied")
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
         self.assertFalse(os.path.lexists(app)); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
 
@@ -3272,18 +3272,17 @@ class Install(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm: S["run"](f"{app}/AppRun", [], {})
         self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](app))
 
-    def test_uninstalling_a_compressed_install_never_deletes_the_only_copy(self):
-        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
-        with open(ai, "rb") as f: data = f.read()
-        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0]); os.unlink(ai)
-        code, out, err = self.call("cmd_uninstall", "--yes", "foo"); self.assertIsNone(code, err); self.assertIn("kept your AppImage", out)
-        with open(ai, "rb") as f: self.assertEqual(f.read(), data)
-        self.assertFalse(os.path.lexists(f"{h}/Apps/foo")); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
+    def test_uninstalling_a_compressed_install_trashes_the_appimage_from_its_old_path(self):
+        self.fuse_or_skip(); S = self.S; ai = self.appimage(); trashed = []
+        S["move_to_trash"] = lambda p: (trashed.append(p), os.unlink(p))
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0]); self.assertFalse(os.path.exists(ai))
+        code, out, err = self.call("cmd_uninstall", "--yes", "foo"); self.assertIsNone(code, err)
+        self.assertEqual(trashed, [ai]); self.assertIn("moved to the Trash", out)
 
-        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
-        with open(ai, "ab") as f: f.write(b"newer")
-        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
-        self.assertTrue(os.path.isfile(ai.replace(".AppImage", "-2.AppImage")), "a changed file is not overwritten")
+    def test_a_symlinked_appimage_is_copied_not_moved(self):
+        self.fuse_or_skip(); ai = self.appimage(); link = f"{self.dl}/link.AppImage"; os.symlink(ai, link)
+        self.assertIsNone(self.call("cmd_install", link, "foo", "--compressed")[0])
+        self.assertTrue(os.path.islink(link)); self.assertTrue(os.path.isfile(ai))
 
     def test_an_older_bare_squashfs_install_is_never_just_deleted(self):
         self.fuse_or_skip(); h, S = self.home, self.S
@@ -3332,8 +3331,8 @@ class Install(unittest.TestCase):
         self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
         self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
         self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
-        os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True
-        S["move_to_trash"] = shutil.rmtree                                 # gio will not trash inside /tmp
+        self.appimage(); os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True   # a new download
+        S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)   # gio will not trash inside /tmp
         code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
 
