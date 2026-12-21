@@ -221,7 +221,7 @@ def pending_stale(name, p):
     one), the new file is still there, and the old file is gone for rule c / still there for rule d."""
     rec = read_origin(name)
     if not rec or rec[0] != p["old"]: return "what the name belongs to has changed since"
-    if not os.path.isfile(p["new"]): return f"{tilde(p['new'])} is gone"
+    if not os.path.isfile(p["new"]) and installed_launcher(name) != p["new"]: return f"{tilde(p['new'])} is gone"     # a compressed install is only mounted while it runs
     if os.path.isfile(p["old"]) != (p["rule"] == "d"): return f"{tilde(p['old'])} is back" if p["rule"] == "c" else f"{tilde(p['old'])} is gone"
     return None
 
@@ -243,8 +243,9 @@ def hold(name, old, real, rule):
         tail = f"Same program: sbx rebind {name}. Not the same: sbx rebind --dismiss {name}, then --name=OTHER for a home of its own"
     try:
         write_pending(name, old, real, rule, f"was first run from {tilde(old)}, {why}")
-        notify_click(f"{name} is waiting for your decision. Open sbx-gui and use the buttons on its page, or run: sbx rebind {name}",
-                     f"{name} is waiting for your decision. Click to open sbx, which has a button to decide.", "Open sbx", [name])
+        if not os.environ.get("SBX_FROM_GUI"):                     # the window asks right there
+            notify_click(f"{name} is waiting for your decision. Open sbx-gui and use the buttons on its page, or run: sbx rebind {name}",
+                         f"{name} is waiting for your decision. Click to open sbx, which has a button to decide.", "Open sbx", [name])
     except OSError:
         tail = f"sbx can't save a decision in {tilde(CONF)}. The same program: run it once with --rebind. A different one: --name=OTHER"
     die(f"'{name}' was first run from {tilde(old)}, {why}. They would share the settings and private home of '{name}'.\n      {tail}")
@@ -302,29 +303,34 @@ def check_origin(name, real, rebind=False):
     up by what the file contains: a changed size or mtime only refreshes the record (updates and self-patching games must work)."""
     if "\n" in real: die(f"'{name}': a file name with a line break in it can't be recorded ({real!r}). Rename the file")
     rec = read_origin(name)
+    if rec and in_once(rec[0]):                                    # left by an older version: a deleted run-once copy is no origin
+        try: os.unlink(f"{CONF}/origins/{name}")
+        except OSError: pass
+        rec = None
+    adopt = (lambda *a: None) if in_once(real) else follow         # a run-once copy is deleted afterwards: it may use a name, never own it
     old = rec[0] if rec else None
     if old == real: return refresh_origin(name, real, rec)
     system = lambda x: x.startswith(SYSTEM_PROGRAMS)
     if old is None or rebind or (system(old) and system(real)):
-        follow(name, real, fingerprint(real), old)
+        adopt(name, real, fingerprint(real), old)
         return clear_pending(name)
     new = fingerprint(real)
     exists = os.path.isfile(old)
     known = rec[1]
     old_sha = sha_now(old, known) if exists else known[2] if known else None      # the old file may have been updated since it was recorded
     if new and new[2] and new[2] == old_sha:                       # a
-        follow(name, real, new, old)
+        adopt(name, real, new, old)
         return clear_pending(name)
     if exists: hold(name, old, real, "d")                          # d
     if os.path.basename(old) == os.path.basename(real):            # b
-        follow(name, real, new, old)
+        adopt(name, real, new, old)
         clear_pending(name)
         return warn(f"'{name}' moved from {tilde(old)} to {tilde(real)}")
     if sys.stdin.isatty():                                         # c
         try: answer = input(f"'{name}' was first run from {tilde(old)}, which is gone. Now it is {tilde(real)}. Same program? [y/N] ")
         except EOFError: answer = ""
         if answer.strip().lower() in ("y", "yes"):
-            follow(name, real, new, old)
+            adopt(name, real, new, old)
             return clear_pending(name)
         die("not accepted. A different program: use --name=OTHER for a separate home. The same one after all: run it once with --rebind")
     hold(name, old, real, "c")

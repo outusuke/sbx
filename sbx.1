@@ -147,8 +147,8 @@ does for every app\-menu launcher whose Exec line starts NAME; with
 .B \-\-remove
 it takes those out again. Without it, sbx only says when such a launcher exists.
 .TP
-.B sbx install FOLDER|ARCHIVE [NAME] [\-\-launcher PATH] [\-\-link]
-Install a downloaded program (an extracted folder, or a tar or zip archive) so that it only starts through sbx. The program goes to
+.B sbx install FOLDER|ARCHIVE|APPIMAGE [NAME] [\-\-launcher PATH] [\-\-link] [\-\-compressed]
+Install a downloaded program (an extracted folder, a tar or zip archive, or a type 2 AppImage) so that it only starts through sbx. The program goes to
 .I ~/Apps/NAME
 (a folder moves, an archive is unpacked; NAME defaults to the file name up to its first \-DIGIT). Its launcher, the one program at the top of
 the folder or in bin/ (or the file named by
@@ -169,7 +169,53 @@ pointing outside its folder, and any NAME already in use, except one made by
 .B sbx install
 earlier: that one is replaced after asking (not with
 .BR \-\-yes ,
-nor while it runs); the same archive again changes nothing. Not from inside a sandbox.
+nor while it runs); the same archive again changes nothing. An AppImage is unpacked by
+.B unsquashfs
+in a sandbox with no network and no home, is started through its
+.B AppRun
+and gets
+.B setenv=APPDIR=~/Apps/NAME
+in its settings file.
+.B \-\-compressed
+(experimental, AppImages only) keeps the compressed image as
+.I ~/Apps/.images/NAME.sqfs
+instead of unpacking it, and mounts it on
+.I ~/Apps/NAME
+with
+.B squashfuse
+while the program runs, as you and without root. The last program to end unmounts it. From the file manager,
+.B Install in sbx
+on an AppImage asks whether to keep it compressed when the tools are there; an update keeps how the program was installed. The image is read outside the sandbox when it is mounted, so use this only for programs you trust. Needs
+.BR squashfuse ,
+.B fusermount3
+and access to
+.IR /dev/fuse .
+Not from inside a sandbox.
+.TP
+.B sbx appimage on|off|status [\-\-yes] [\-\-force]
+Advanced and opt\-in: make every AppImage you run, by double\-click or from a terminal, start in sbx the way "Run in sbx" does (unpacked to a
+temporary folder, deleted when it ends). This registers a system\-wide binfmt_misc handler as root (one administrator prompt, through pkexec),
+so it applies to every user of the computer; it refuses when another AppImage handler exists unless
+.BR \-\-force .
+Needs unsquashfs (squashfs\-tools). Not from inside a sandbox.
+.TP
+.B sbx appimage ask on|off|status|reset
+With the handler on: double\-clicking an AppImage you have not installed offers Install or Run once, and a newer file of an installed one offers Update or Run once
+(data and settings stay; a file whose .desktop Name differs is refused). The unchanged file starts the installed copy.
+Terminal starts and starts with arguments never ask. The dialog is zenity or kdialog; with neither, it runs once. With zenity, "Run once, don't ask again"
+remembers the app;
+.B reset
+asks about every app again. Per user.
+.TP
+.B sbx appimage compressed on|off|status
+Experimental: make
+.B sbx install
+keep an AppImage compressed by default, as
+.BR \-\-compressed ;
+.B \-\-unpacked
+unpacks one install. Per user. The image is read outside the sandbox when it is mounted. Needs what
+.B sbx doctor
+lists for compressed installs.
 .TP
 .B sbx uninstall [\-\-yes] [\-\-trash] NAME
 Remove a program made by
@@ -190,6 +236,7 @@ and
 .B sbx open FILE
 Run a downloaded program with sensible defaults. This is what "Open with" calls; see
 .BR "DOWNLOADED PROGRAMS" .
+An AppImage is unpacked to a temporary folder, run, and the folder is deleted when it ends; nothing is installed.
 .TP
 .B sbx desktop [\-\-dry\-run] [\-\-name=NAME] [\-\-via=PROGRAM] PATTERN
 Make launchers (\fI.desktop\fR files) start the program through sbx. PATTERN is a launcher's id (firefox, org.mozilla.firefox), a glob over ids (quote it: 'myapp*'), or, when no launcher has that id, the program the launcher starts (google\-chrome\-stable). A launcher in

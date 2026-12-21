@@ -85,8 +85,9 @@ class Win(Adw.ApplicationWindow):
     def main_page(self):
         page = Adw.PreferencesPage()
         mg = Adw.PreferencesGroup()
-        menu = Adw.SwitchRow(title="Show sbx in the app menu", subtitle="Adds a launcher for this window to your application menu.")
-        menu.set_active(menu_entry_exists())
+        packaged = os.path.isfile(PACKAGED_MENU)
+        menu = Adw.SwitchRow(title="Show sbx in the app menu", subtitle="Added by the sbx package; uninstall the package to remove it." if packaged else "Adds a launcher for this window to your application menu.")
+        menu.set_active(menu_entry_exists()); menu.set_sensitive(not packaged)
 
         def on_menu(r, _p):
             try:
@@ -114,6 +115,55 @@ class Win(Adw.ApplicationWindow):
         imp_row.connect("activated", lambda *_: self.import_settings())
         bg.add(exp_row); bg.add(imp_row)
         page.add(bg)
+        ag = Adw.PreferencesGroup()
+        adv = Adw.ExpanderRow(title="Advanced", subtitle="Experimental options; most people don't need them")
+        ai = Adw.SwitchRow(title="Start every AppImage in sbx", subtitle="For the whole computer, not just you: needs your administrator password. "
+                           "Each AppImage runs from a temporary unpacked copy, like Run in sbx.")
+        cz = Adw.SwitchRow(title="Keep installed AppImages compressed", subtitle="Experimental. Saves disk space; your computer reads the image outside the "
+                           "sandbox, so only for programs you trust. Needs squashfuse and FUSE.")
+        ak = Adw.SwitchRow(title="Ask before opening a new AppImage", subtitle="Double-clicking one offers Install or Run once. Needs Start every AppImage in sbx.")
+        ai.set_active(appimage_handler_on()); cz.set_active(os.path.exists(f"{CONF}/compressed-installs"))
+        ak.set_active(os.path.exists(f"{CONF}/appimage-ask")); ak.set_sensitive(ai.get_active())
+
+        def toggle(row, handler, args, said, timeout):
+            def back(): row.handler_block_by_func(handler); row.set_active(not row.get_active()); row.handler_unblock_by_func(handler)
+
+            def work():
+                try: r = subprocess.run([sbx_cmd(), "appimage", *args], capture_output=True, text=True, timeout=timeout)
+                except (OSError, subprocess.SubprocessError) as e: r = None; err = str(e)
+                else: err = (r.stderr.strip().splitlines() or ["failed"])[-1]
+
+                def show():
+                    if r is not None and r.returncode == 0: self.toasts.add_toast(Adw.Toast(title=said))
+                    else: self.toasts.add_toast(Adw.Toast(title=f"Could not change it: {err}")); back()
+                    return False
+                GLib.idle_add(show)
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_appimage(r, _p):
+            want = r.get_active()
+            if not want: return toggle(r, on_appimage, ["off", "--yes"], "AppImages start by themselves again", 180)
+            d = Adw.AlertDialog(heading="Start every AppImage in sbx?", body="This adds a system-wide handler for everyone on this computer and asks for "
+                                "your administrator password. Programs you install with sbx are not affected. Turn it off here at any time.")
+            d.add_response("cancel", "Cancel"); d.add_response("go", "Turn on")
+            d.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
+            d.set_close_response("cancel")
+
+            def done(dlg, res):
+                if dlg.choose_finish(res) == "go": toggle(r, on_appimage, ["on", "--yes"], "AppImages now start in sbx", 180)
+                else:
+                    r.handler_block_by_func(on_appimage); r.set_active(False); r.handler_unblock_by_func(on_appimage)
+            d.choose(self, None, done)
+
+        def on_compressed(r, _p):
+            toggle(r, on_compressed, ["compressed", "on" if r.get_active() else "off"], "Installed AppImages stay compressed" if r.get_active() else "Installed AppImages are unpacked", 20)
+        def on_ask(r, _p):
+            toggle(r, on_ask, ["ask", "on" if r.get_active() else "off"], "Double-clicked AppImages ask first" if r.get_active() else "Double-clicked AppImages run once", 20)
+        ai.connect("notify::active", on_appimage); cz.connect("notify::active", on_compressed); ak.connect("notify::active", on_ask)
+        ai.connect("notify::active", lambda r, _p: ak.set_sensitive(r.get_active()))
+        adv.add_row(ai); adv.add_row(ak); adv.add_row(cz)
+        ag.add(adv)
+        page.add(ag)
         rg = Adw.PreferencesGroup()
         rbtn = Gtk.Button(label="Reset all settings…", halign=Gtk.Align.CENTER, css_classes=["destructive-action"])
         rbtn.connect("clicked", lambda *_: self.reset_all())
@@ -380,13 +430,17 @@ class Win(Adw.ApplicationWindow):
                 if box is None: g.add(r)
                 else:
                     if box not in boxes:
-                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background" if key in ADVANCED else "", use_markup=False)
+                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK file dialog" if key in ADVANCED else "", use_markup=False)
                         g.add(boxes[box])
                     boxes[box].add_row(r); holder[key] = boxes[box]
                     if key not in ADVANCED:
                         names.setdefault(box, []).append(r.get_title())
                         if is_on(scope, key): boxes[box].set_expanded(True)       # a switch that is on never hides behind a closed row
                 members.append((r, key))
+            if "More desktop portals" in boxes:
+                r = self.gtk_row(scope, page_rows)
+                boxes["More desktop portals"].add_row(r)
+                members.append((r, "gtk_portal")); holder["gtk_portal"] = boxes["More desktop portals"]
             for box, titles in names.items(): boxes[box].set_subtitle(", ".join(titles))      # built from the rows, so it can't go stale
             page.add(g)
             found.append((g, members, holder))
@@ -435,7 +489,8 @@ class Win(Adw.ApplicationWindow):
         if scope is not None:
             installed = is_installed(scope)
             body = "Its settings are deleted and its private home is moved to the Trash, where you can restore it from. "
-            if installed: body += f"It was made by sbx install, so its folder ~/Apps/{scope} is moved to the Trash too, with its terminal link and app menu launcher."
+            if installed and installed_image(scope): body += "It was installed compressed: its AppImage goes to the Trash, with its terminal link and app menu launcher."
+            elif installed: body += f"It was made by sbx install, so its folder ~/Apps/{scope} is moved to the Trash too, with its terminal link and app menu launcher."
             elif link_is_ours(scope) or launcher_is_ours(scope): body += "Its terminal link and the app menu entries sbx made for it are removed too; the system's original menu entries come back."
             if len(start_variants(scope)) > 1: body += f" Another program also starts under the name {scope}: it is not removed, but it loses the saved data and settings it shares with this one."
             body = body.rstrip()
@@ -513,7 +568,8 @@ class Win(Adw.ApplicationWindow):
                 un = Gtk.Button(label="Uninstall…", valign=Gtk.Align.CENTER, css_classes=["destructive-action"])
                 un.set_tooltip_text(f"Removes only this copy. The other program, the private home and the settings of {scope} stay")
                 un.connect("clicked", lambda *_: self.ask(f"Uninstall {tilde(path)}?",
-                                                          f"Its folder ~/Apps/{scope} is moved to the Trash, with its terminal link and app menu launcher. "
+                                                          ("Its AppImage is moved to the Trash, with its terminal link and app menu launcher. " if installed_image(scope) else
+                                                           f"Its folder ~/Apps/{scope} is moved to the Trash, with its terminal link and app menu launcher. ") +
                                                           f"The other program stays, and so do the private home and settings of {scope}.",
                                                           "Uninstall", lambda: self.uninstall_only(scope)))
                 row.add_suffix(un)
@@ -606,12 +662,7 @@ class Win(Adw.ApplicationWindow):
         p = pending_decisions().get(scope)
         if not p: return None
         other = p["rule"] == "d"
-        text = (f"The original is still at {tilde(p['old'])}. A different file now wants the name {scope} and would share its settings and private home. "
-                "Accept only if it really is the same program; for a different one start it with --name=OTHER in a terminal instead."
-                if other else
-                f"{scope} was first run from {tilde(p['old'])}, which is gone. Now it is started from {tilde(p['new'])}. "
-                "If that is the same program, accept it. Until you decide, sbx won't start it.")
-        g = Adw.PreferencesGroup(title="Waiting for your decision", description=GLib.markup_escape_text(text))
+        g = Adw.PreferencesGroup(title="Waiting for your decision", description=GLib.markup_escape_text(pending_text(scope, p)))
         g.add(Adw.ActionRow(title=f"{tilde(p['old'])} → {tilde(p['new'])}", use_markup=False))
         accept = Gtk.Button(label="Same program, accept", valign=Gtk.Align.CENTER, css_classes=["destructive-action" if other else "suggested-action"])
         dismiss = Gtk.Button(label="Dismiss", valign=Gtk.Align.CENTER, css_classes=["flat"])
@@ -622,12 +673,29 @@ class Win(Adw.ApplicationWindow):
         else:
             accept.connect("clicked", lambda *_: self.decide_pending(scope, True))
         dismiss.connect("clicked", lambda *_: self.decide_pending(scope, False))
-        box = Gtk.Box(spacing=6)
+        box = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)           # under the text: beside it the text is squeezed into a narrow column
         box.append(dismiss); box.append(accept)
-        g.set_header_suffix(box)
+        g.add(box)
         return g
 
-    def decide_pending(self, name, accept):
+    def ask_pending(self, name):
+        """Launch stopped on a decision: ask it here, and start the program when it is accepted."""
+        p = pending_decisions().get(name)
+        if not p: return
+        other = p["rule"] == "d"
+        d = Adw.AlertDialog(heading=f"Is this the same {name}?", body=pending_text(name, p))
+        d.add_response("later", "Not now"); d.add_response("dismiss", "Dismiss"); d.add_response("accept", "Same program, start it")
+        d.set_response_appearance("accept", Adw.ResponseAppearance.DESTRUCTIVE if other else Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("later" if other else "accept"); d.set_close_response("later")
+
+        def done(dlg, res):
+            choice = dlg.choose_finish(res)
+            if choice != "later": return self.decide_pending(name, choice == "accept", start=True)
+            self.fill_apps()
+            if CURRENT == [name]: self.nav.replace([self.main, self.program_page(name)])
+        d.choose(self, None, done)
+
+    def decide_pending(self, name, accept, start=False):
         """Same program, accept / Dismiss. sbx itself decides (sbx rebind), like the link and app menu switches do."""
         try: r = subprocess.run([sbx_cmd(), "rebind"] + ([] if accept else ["--dismiss"]) + [name], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as e:
@@ -636,6 +704,7 @@ class Win(Adw.ApplicationWindow):
         self.fill_apps()
         if r.returncode != 0:
             return self.alert("Couldn't decide", (r.stderr or r.stdout).strip()[-700:] or f"Exit code {r.returncode}")
+        if accept and start: return self.run_program(name)
         self.toasts.add_toast(Adw.Toast(title=f"{name} is accepted. Start it again." if accept else f"Dismissed. sbx asks again the next time {name} starts from there."))
 
     def switch_row(self, scope, key, page_rows=None):
@@ -705,6 +774,41 @@ class Win(Adw.ApplicationWindow):
         row.connect("notify::active", toggled)
         undo.connect("clicked", lambda *_: (set_key(scope, key, None), changed()))
         if page_rows is not None and (needs(key) or key == "portal_clipboard"): page_rows.append(show)
+        show()
+        return row
+
+    def gtk_row(self, scope, page_rows):
+        # not desktop-specific: GNOME and KDE both need the portal dialog to see host files
+        sub = "Lets GTK 3 apps open your desktop's file dialog. Automatic turns this off only if your cursor size is 0, which would crash them."
+        row = Adw.ComboRow(title="GTK file dialog", subtitle=sub, model=Gtk.StringList.new([t for _, t in GTK_CHOICES]), use_markup=False)
+        undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
+        row.add_suffix(undo)
+        values = [v for v, _ in GTK_CHOICES]
+        busy = [False]
+
+        def show():
+            own = limit_own(scope, "gtk_portal") is not None
+            busy[0] = True
+            row.set_selected(values.index(limit_text(scope, "gtk_portal") or "auto"))
+            busy[0] = False
+            undo.set_visible(own)
+            on = is_on(scope, "portals")
+            row.set_sensitive(on or own)                 # an own line stays undoable
+            row.set_tooltip_text(None if on else f"Turn on “{SWITCHES['portals'][0]}” first.")
+
+        def changed():
+            show()
+            for refresh in page_rows: refresh()
+
+        def selected(*_):
+            if busy[0]: return
+            value = values[row.get_selected()]
+            default = (limit_own(None, "gtk_portal") if scope is not None else "") or "auto"
+            set_limit(scope, "gtk_portal", None if value == default else value)
+            changed()
+        row.connect("notify::selected", selected)
+        undo.connect("clicked", lambda *_: (set_limit(scope, "gtk_portal", None), changed()))
+        page_rows.append(show)
         show()
         return row
 
@@ -1082,7 +1186,6 @@ class Win(Adw.ApplicationWindow):
                 ro = key == "read_only"
                 mode = Gtk.Button(label="Read only" if ro else "Read and write", valign=Gtk.Align.CENTER,       # the label says how it is now; a click flips it
                                   tooltip_text="Read only. Click to let the program change it." if ro else "Read and write. Click to make it read only.")
-                rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Stop sharing")
                 size.add_widget(mode)
 
                 def flip(_b, v=v, ro=ro):
@@ -1090,19 +1193,21 @@ class Win(Adw.ApplicationWindow):
                     self.toasts.add_toast(Adw.Toast(title=f"{v} is now " + ("read and write" if ro else "read only")))
                     GLib.idle_add(refill)                                        # not while the button is still handling its own signal
 
-                def stop_sharing(_b, v=v, key=key, mine=mine):
-                    def go():
-                        gone = take_item(scope, key, v)
-                        t = Adw.Toast(title=f"Stopped sharing {v}", button_label="Undo")          # the toast's own time is the time to undo
-                        t.connect("button-clicked", lambda *_: (restore_item(scope, key, v, gone), GLib.idle_add(refill)))
-                        self.toasts.add_toast(t)
-                        GLib.idle_add(refill)
-                    if mine: self.ask("Stop sharing the program’s own folder?",
-                                      f"{scope} may not start without {v}. You can undo this right afterwards, or add the folder again with Add folder.", "Stop sharing", go)
-                    else: go()
+                def stop_sharing(_b, v=v, key=key):
+                    gone = take_item(scope, key, v)
+                    t = Adw.Toast(title=f"Stopped sharing {v}", button_label="Undo")          # the toast's own time is the time to undo
+                    t.connect("button-clicked", lambda *_: (restore_item(scope, key, v, gone), GLib.idle_add(refill)))
+                    self.toasts.add_toast(t)
+                    GLib.idle_add(refill)
                 mode.connect("clicked", flip)
-                rm.connect("clicked", stop_sharing)
-                r.add_suffix(mode); r.add_suffix(rm); g.add(r); rows.append(r)
+                r.add_suffix(mode)
+                if mine:
+                    r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be removed"))
+                else:
+                    rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Stop sharing")
+                    rm.connect("clicked", stop_sharing)
+                    r.add_suffix(rm)
+                g.add(r); rows.append(r)
             if not rows:
                 r = Adw.ActionRow(title="None"); g.add(r); rows.append(r)
             if on_change: on_change()
@@ -1136,10 +1241,16 @@ class Win(Adw.ApplicationWindow):
                                              "for example SDL_VIDEODRIVER=x11. A bare NAME passes your own value through.")
         rows = []
 
+        def locked(key, v):
+            name, _, value = v.partition("=")
+            return key == "setenv" and name == "APPDIR" and is_installed_folder(scope, value)
+
         def apply(row, old):
             """old: (list key, value) of the entry this row shows, None for the row that adds."""
             if old is not None and row.get_text().strip() == old[1]: return           # nothing changed
-            bad = set_env_entry(scope, row.get_text(), old)
+            # set_env_entry replaces by name, so a new row could overwrite the locked one
+            taken = row.get_text().partition("=")[0].strip() == "APPDIR" and any(locked("setenv", v) for v in raw_list(scope, "setenv"))
+            bad = "APPDIR is set by sbx install and the program needs it to start." if taken else set_env_entry(scope, row.get_text(), old)
             if bad:
                 self.alert("Can't use that", bad)
                 if old is not None: row.set_text(old[1])
@@ -1155,6 +1266,11 @@ class Win(Adw.ApplicationWindow):
             g.add(new); rows.append(new)
             for key in ("setenv", "env"):
                 for v in raw_list(scope, key):
+                    if locked(key, v):
+                        r = Adw.ActionRow(title=v, subtitle=INSTALLED_NOTE, use_markup=False)
+                        r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be changed"))
+                        g.add(r); rows.append(r)
+                        continue
                     r = Adw.EntryRow(title="Variable" if key == "setenv" else "Passed through from your own environment",
                                      text=v, show_apply_button=True)
                     r.connect("apply", lambda r, old=(key, v): apply(r, old))
@@ -1263,12 +1379,13 @@ class Win(Adw.ApplicationWindow):
         # A transient user service has the systemd user manager as parent instead (its output goes to the journal).
         # ARGV: start exactly this one (when several programs share the name, see shared_group); otherwise the default one.
         problem = None
+        if argv is None and (p := pending_decisions().get(name)) and p["rule"] == "c": return self.ask_pending(name)     # sbx would only refuse it
         if argv is None: argv, problem = start_command(name)
         if problem: return self.alert(f"Can't start {name}", problem)
         sr = shutil.which("systemd-run")
         if sr:
             cmd = [sr, "--user", "--collect", "--quiet", "--same-dir", f"--unit={unit_name(name)}",
-                   f"--property=SyslogIdentifier={name}"]
+                   f"--property=SyslogIdentifier={name}", "--setenv=SBX_FROM_GUI=1"]
             for k in ("WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
                       "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XCURSOR_THEME", "XCURSOR_SIZE",
                       "LANG", "LANGUAGE", "LC_ALL", "TZ", "PATH"):
@@ -1277,17 +1394,21 @@ class Win(Adw.ApplicationWindow):
         else:
             cmd = argv
         err = tempfile.TemporaryFile()
-        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True, env={**os.environ, "SBX_FROM_GUI": "1"})
         except OSError as e:
             err.close()
             return self.alert("Couldn't start sbx", str(e))
         self.toasts.add_toast(Adw.Toast(title=f"Starting {name}…"))
+        began = time.time()
 
         def check():
             rc = p.poll()
-            if rc not in (None, 0):
+            if pending_since(name, began):                                    # systemd-run exits 0 even when sbx stops the program
+                self.ask_pending(name)
+            elif rc not in (None, 0):
                 err.seek(0)
                 self.alert(f"{name} stopped with an error", err.read(4096).decode(errors="replace")[-700:] or f"Exit code {rc}")
+            elif time.time() - began < 10: return True                       # hashing a big file can take a while
             err.close()
             return False
         GLib.timeout_add(2000, check)
@@ -1390,6 +1511,8 @@ class Win(Adw.ApplicationWindow):
         try: r = subprocess.run([sbx_cmd(), "uninstall", "--yes", "--trash", name], capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired) as e: return str(e)
         if r.returncode != 0: return (r.stderr or r.stdout).strip()[-700:] or f"Exit code {r.returncode}"
+        kept = next((l for l in str(r.stdout).splitlines() if l.startswith("AppImage ")), None)
+        if kept: self.toast(kept)
         return None
 
     def trash_home(self, name, row, refresh=None):

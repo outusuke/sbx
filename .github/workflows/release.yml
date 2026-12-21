@@ -36,9 +36,13 @@ jobs:
           git push origin "HEAD:$GITHUB_REF_NAME"
       - name: Version
         run: |
-          code=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sbx)
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$code" ]; then
-            echo "tag $GITHUB_REF_NAME does not match VERSION $code in sbx" >&2; exit 1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            code="${GITHUB_REF_NAME#v}"
+            echo "$code" | grep -Eq '^[0-9]+(\.[0-9]+)*$' || { echo "bad tag: $GITHUB_REF_NAME" >&2; exit 1; }
+            sed -i "s/^VERSION = \".*\"/VERSION = \"$code\"/" src/00_header.py
+            python3 build.py
+          else
+            code=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sbx)
           fi
           echo "VERSION=$code" >> "$GITHUB_ENV"
           echo "TAG=v$code" >> "$GITHUB_ENV"
@@ -65,3 +69,17 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "$TAG" --generate-notes --target "$(git rev-parse HEAD)"
           fi
+      - name: Record the version on the default branch
+        if: github.ref_type == 'tag'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch origin "$BRANCH"
+          git checkout -f -B "$BRANCH" "origin/$BRANCH"
+          sed -i "s/^VERSION = \".*\"/VERSION = \"$VERSION\"/" src/00_header.py
+          python3 build.py
+          if git diff --quiet; then echo "already at $VERSION"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Bump version to $VERSION"
+          git push origin "HEAD:$BRANCH"

@@ -9,7 +9,7 @@ end
 function __sbx_homes
     ls ~/.sbx-homes 2>/dev/null
 end
-set -l cmds preview show doctor clean reset link desktop open schema list stop rebind export import install uninstall
+set -l cmds preview show doctor clean reset link desktop open schema list stop rebind export import install uninstall appimage
 set -l c "not __fish_seen_subcommand_from $cmds"
 complete -c sbx -f -n $c -a "$cmds"
 complete -c sbx -n $c -F
@@ -124,3 +124,6 @@ complete -c sbx -f -n "__fish_seen_subcommand_from export" -l all -d "Export eve
 complete -c sbx -n "__fish_seen_subcommand_from export" -s o -r -F -d "Write to a file instead of the terminal"
 complete -c sbx -f -n "__fish_seen_subcommand_from export import" -l force -d "Replace an existing file or settings that differ"
 complete -c sbx -n "__fish_seen_subcommand_from import" -F
+complete -c sbx -f -n "__fish_seen_subcommand_from appimage" -a "on off status compressed" -d "Start AppImages in sbx"
+complete -c sbx -f -n "__fish_seen_subcommand_from appimage" -l yes -d "Don't ask"
+complete -c sbx -f -n "__fish_seen_subcommand_from appimage" -l force -d "Register even if another AppImage handler exists"

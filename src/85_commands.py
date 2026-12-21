@@ -422,6 +422,26 @@ def exec_first(rest):
     return w[0] if w else ""
 
 
+def root_owned_gui():
+    for d in ("/usr/local/bin", "/usr/bin"):
+        try: st = os.stat(d + "/sbx-gui")
+        except OSError: continue
+        if st.st_uid == 0 and not st.st_mode & 0o022: return d + "/sbx-gui"
+    return None
+
+
+def add_settings_action(text, name):
+    gui = root_owned_gui()                                                  # only a root-owned sbx-gui is started
+    if not gui or not name or "[Desktop Action sbx-settings]" in text: return text
+    q = f'"{gui}"' if " " in gui else gui
+    out, done = [], False
+    for line in text.splitlines():
+        if line.startswith("Actions=") and not done: line = line.rstrip(";") + ";sbx-settings;"; done = True
+        out.append(line)
+        if line == "[Desktop Entry]" and not any(l.startswith("Actions=") for l in text.splitlines()): out.append("Actions=sbx-settings;"); done = True
+    return "\n".join(out) + f"\n\n[Desktop Action sbx-settings]\nName=sbx settings…\nExec={q} {name}\n"
+
+
 def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):
     """A copy of a .desktop file whose launchers go through sbx. With APP_ID, each Exec= tells sbx that id (--app-id), which sbx
     gives the desktop as the program's id. Returns (new text, list of warnings).
@@ -447,7 +467,22 @@ def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):
         elif line.startswith("Name=") and group == "[Desktop Entry]": line += " (sbx)"
         out.append(line)
         if line == "[Desktop Entry]": out.append("X-Sbx-Sandboxed=true")
-    return "\n".join(out) + "\n", notes
+    return add_settings_action("\n".join(out) + "\n", name), notes
+
+
+PACKAGED_APPS = "/usr/share/applications"
+
+
+def packaged_entry(name):
+    """The launcher a package installed under /usr/share/applications (root-owned, nobody else can write it), or None."""
+    p = f"{PACKAGED_APPS}/{name}"
+    try: st = os.stat(p)
+    except OSError: return None
+    return p if st.st_uid == 0 and not st.st_mode & 0o022 else None
+
+
+def refresh_desktop_database():
+    if shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", f"{HOME}/.local/share/applications"], stderr=subprocess.DEVNULL)
 
 
 def cmd_menu(install):
@@ -460,6 +495,18 @@ def cmd_menu(install):
             except OSError: pass
         if gone and shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", f"{HOME}/.local/share/applications"], stderr=subprocess.DEVNULL)
         print("removed sbx from the app menu" if gone else "nothing to remove")
+        return
+    if packaged_entry("org.sbx.Gui.desktop"):
+        mine = f"{HOME}/.local/share/applications/org.sbx.Gui.desktop"
+        try:
+            with open(mine, errors="replace") as f: ours = any(exec_program(l[5:].strip()) == "sbx-gui" for l in f if l.startswith("Exec="))
+            if ours:                                                       # your own copy would hide the packaged one
+                for p in (mine, f"{HOME}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"):
+                    try: os.unlink(p)
+                    except OSError: pass
+                refresh_desktop_database()
+        except OSError: pass
+        print("sbx is already in the app menu: the package put it there")
         return
     for d in ("/usr/local/bin", "/usr/bin"):
         try: st = os.stat(d + "/sbx-gui")
@@ -606,12 +653,14 @@ def find_icon(folder, name):
     norm = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
     stem = lambda p: norm(os.path.splitext(os.path.basename(p))[0])
     images, wanted = [], None
+    real = os.path.realpath(folder)
+    ok = lambda p: os.path.isfile(p) and not re.search(r"[\x00-\x1f]", p) and (not os.path.islink(p) or os.path.realpath(p).startswith(real + "/"))
     for d, dirs, files in os.walk(folder):
         if d[len(folder):].count("/") >= 4: dirs[:] = []
         dirs.sort()
         for f in sorted(files):
             p = os.path.join(d, f)
-            if os.path.islink(p) or not os.path.isfile(p) or re.search(r"[\x00-\x1f]", p): continue
+            if not ok(p): continue
             if f.endswith(".desktop") and wanted is None and d[len(folder):].count("/") <= 1:
                 try:
                     with open(p, errors="replace") as fh:
@@ -619,18 +668,21 @@ def find_icon(folder, name):
                             if line.startswith("Icon="): wanted = line[5:].strip(); break
                 except OSError: pass
             elif f.lower().endswith((".svg", ".png", ".xpm")): images.append(p)
+    images += [p for p in glob.glob(f"{glob.escape(folder)}/usr/share/icons/*/*/apps/*") if p.lower().endswith((".svg", ".png")) and ok(p)]   # deeper than the walk goes
+    dir_icon = f"{folder}/.DirIcon"
+    dir_icon = dir_icon if ok(dir_icon) and image_kind(dir_icon) else None                  # AppImages keep their icon here, with no extension
 
     def best(c):
         svg = [p for p in c if p.lower().endswith(".svg")]
         return svg[0] if svg else max(c, key=os.path.getsize) if c else None
     if wanted and not wanted.startswith("/") and re.fullmatch(r"[A-Za-z0-9._+-]+", wanted):
         hit = best([p for p in images if stem(p) == norm(os.path.splitext(wanted)[0])])
-        return hit or wanted
+        return hit or dir_icon or wanted
     n = norm(name)
     hit = best([p for p in images if n and stem(p).startswith(n)])
     if hit: return hit
     in_icons = [p for p in images if "icons" in os.path.relpath(p, folder).lower().split("/")[:-1] and not p.lower().endswith(".xpm")]
-    return best(in_icons)
+    return best(in_icons) or dir_icon
 
 
 def image_kind(p):
@@ -677,6 +729,7 @@ def write_install_launcher(name, main, me):
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
     icon = install_icon(name, find_icon(f"{APPS}/{name}", name))
     text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\nCategories=Utility;\n"
+    text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"
     with open(path, "w") as f: f.write(text)
@@ -689,7 +742,7 @@ def installed_main(name):
     try:
         with open(f"{INSTALLED}/{name}") as f: main = f.readline().strip()
     except OSError: return None
-    return main if main and os.path.isfile(main) else None
+    return main if main and (os.path.isfile(main) or installed_image(name)) else None
 
 
 def cmd_desktop(a):
@@ -783,17 +836,18 @@ def missing_file_hint(text):
             "(sbx-gui: Start in the program's own folder). That only works from a folder of its own, not Downloads or your home")
 
 
-def cmd_open(a):
+def cmd_open(a, name=None, extra=(), args=()):
     """sbx open FILE: what 'Open with' calls. A program with no settings of its own gets game controllers and the usual defaults.
     Its own folder is not shared unless folder=1 says so; a program that dies on a missing file is told so (see missing_file_hint).
     A program with a settings file gets exactly that file."""
     if len(a) != 1 or a[0].startswith("-"): die("usage: sbx open FILE")
     f = os.path.abspath(a[0])
-    name = clean(os.path.basename(f))
-    if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]       # a renamed file is its old program: its settings decide below
+    if name is None:
+        name = clean(os.path.basename(f))
+        if os.path.isfile(f): name = file_owner(name, os.path.realpath(f))[0]   # a renamed file is its old program: its settings decide below
     journal_tag(name)
     if not os.path.isfile(f): notify(f"Can't open {name}", "no such file"); sys.exit(1)
-    flags = []
+    flags = list(extra)
     if not os.access(f, os.X_OK) and not elf_interpreter(f):
         notify(f"Can't run {name}", "it is not executable and not a dynamically linked program; run chmod +x on it"); sys.exit(1)
     if not os.path.exists(f"{CONF}/apps/{name}.conf"):
@@ -801,7 +855,7 @@ def cmd_open(a):
     me = os.path.realpath(sys.argv[0]) if os.path.isfile(sys.argv[0]) else shutil.which("sbx")
     if not me: notify("sbx not found"); sys.exit(1)
     err, t0 = tempfile.TemporaryFile(), time.monotonic()
-    rc = subprocess.run([sys.executable, me, *flags, f], stderr=err, env={**os.environ, "SBX_NO_POPUP": "1"}).returncode   # we show the popup, with the reason
+    rc = subprocess.run([sys.executable, me, *flags, f, *args], stderr=err, env={**os.environ, "SBX_NO_POPUP": "1"}).returncode   # we show the popup, with the reason
     err.seek(0)
     text = err.read().decode(errors="replace")
     sys.stderr.write(text)
@@ -819,7 +873,7 @@ def cmd_open(a):
 
 OPENER_ID = "sbx-run.desktop"
 OPENER_MIMES = ("application/x-executable", "application/x-pie-executable")      # offered, and the default for files without the execute bit
-OPENER_LISTED = ("application/x-shellscript",)                                    # only offered under Open With (self-extracting installers); your text editor stays the default
+OPENER_LISTED = ("application/x-shellscript", "application/vnd.appimage", "application/x-iso9660-appimage")                                    # only offered under Open With (self-extracting installers); your text editor stays the default
 
 
 def cmd_opener(install):
@@ -865,12 +919,20 @@ def cmd_opener(install):
 
 INSTALLER_ID = "sbx-install.desktop"
 INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-xz-compressed-tar",
-                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip")      # offered, never the default
+                   "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip",
+                   "application/vnd.appimage", "application/x-iso9660-appimage")      # offered, never the default
 
 
 def cmd_installer(install):
     """sbx desktop --install-installer: add "Install in sbx" to the file manager's Open With for folders and archives (it runs sbx install --notify)."""
     dest = f"{HOME}/.local/share/applications/{INSTALLER_ID}"
+    if install and packaged_entry(INSTALLER_ID):
+        try:
+            with open(dest) as f: ours = "X-Sbx-Installer=true" in f.read()
+            if ours: os.unlink(dest); refresh_desktop_database()
+        except OSError: pass
+        print("\"Install in sbx\" is already under Open With: the package put it there")
+        return
     if install:
         me = shutil.which("sbx") or os.path.realpath(sys.argv[0])
         q = f'"{me}"' if " " in me else me
@@ -891,6 +953,25 @@ def cmd_installer(install):
         os.unlink(dest)
         if shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", os.path.dirname(dest)], stderr=subprocess.DEVNULL)
     print("removed \"Install in sbx\"" if ours is not None else "nothing to remove")
+
+
+def install_notes(bin_dirs=("/usr/local/bin", "/usr/bin")):
+    """Rows for sbx doctor: a hand-installed copy of sbx next to the packaged one, and your own launchers hiding the packaged ones."""
+    out = []
+    copies = [f"{d}/sbx" for d in bin_dirs if os.path.isfile(f"{d}/sbx")]
+    if len(copies) == 2 and os.path.realpath(copies[0]) != os.path.realpath(copies[1]):
+        out.append(("WARN", f"two copies of sbx: {copies[0]} and {copies[1]}; the one earlier in PATH runs",
+                    "remove the hand-installed one (and its man page and completions under /usr/local/share): sudo rm "
+                    + " ".join(f"{os.path.dirname(copies[0])}/{n}" for n in ("sbx", "sbx-gui", "sbx-selftest", "sbx-report"))))
+    for name, label, undo in (("org.sbx.Gui.desktop", "app-menu entry", "sbx desktop --remove-menu"),
+                              (INSTALLER_ID, "\"Install in sbx\" entry", "sbx desktop --remove-installer")):
+        mine, pkg = f"{user_launchers()}/{name}", packaged_entry(name)
+        if not pkg or not os.path.isfile(mine): continue
+        try:
+            with open(mine) as a, open(pkg) as b: same = a.read() == b.read()
+        except OSError: continue
+        if not same: out.append(("WARN", f"your {label} in {tilde(mine)} hides the packaged one", f"{undo} (the packaged one is used then)"))
+    return out
 
 
 def doctor():
@@ -935,6 +1016,10 @@ def doctor():
     row("OK" if shutil.which("notify-send") else "WARN", "notify-send", "" if shutil.which("notify-send") else f"only needed for the failed-to-start popup: {install_hint('libnotify')}")
     px = shutil.which("xdg-dbus-proxy")
     row("OK" if px else "WARN", "xdg-dbus-proxy", "" if px else f"only needed for portals=1, tray=1, mpris=1, gnome_shell=1, kde=1, a11y=1, talk=, own=, bluetooth=1, battery=1 and avahi=1: {install_hint('xdg-dbus-proxy')}")
+    miss = image_tools()
+    row("WARN" if miss else "OK", "compressed installs", "only needed for sbx install --compressed: " + ", ".join(miss) if miss else "")
+    us = shutil.which("unsquashfs")
+    row("OK" if us else "WARN", "unsquashfs", "" if us else f"only needed to install or run an AppImage: {install_hint('squashfs-tools')}")
     ps = shutil.which("pasta")
     row("OK" if ps else "WARN", "pasta", "" if ps else f"only needed for net_private=1: {install_hint('passt')}")
     if ps:
@@ -971,6 +1056,7 @@ def doctor():
     for p in [f"{CONF}/default.conf"] + sorted(glob.glob(f"{CONF}/apps/*.conf")):
         if os.path.exists(p): parse_conf(p); n += 1                  # warnings about bad lines go to stderr
     row("INFO", f"{n} settings file{'s' if n != 1 else ''} read (problems, if any, are printed above)")
+    for level, text, hint in install_notes(): row(level, text, hint)
     print("\n".join(rows))
     print()
     if bad: print(f"{bad} problem{'s' if bad != 1 else ''} to fix before sbx can run programs (see FAIL above).")

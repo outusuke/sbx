@@ -98,8 +98,18 @@ def use_window_icon():
         pass
 
 
+def appimage_handler_on():
+    try:
+        with open("/proc/sys/fs/binfmt_misc/sbx-appimage") as f: return f.read().startswith("enabled")
+    except OSError:
+        return False
+
+
+PACKAGED_MENU = "/usr/share/applications/org.sbx.Gui.desktop"
+
+
 def menu_entry_exists():
-    return os.path.isfile(MENU_DESKTOP)
+    return os.path.isfile(MENU_DESKTOP) or os.path.isfile(PACKAGED_MENU)
 
 
 def menu_exec():
@@ -259,7 +269,7 @@ def origin_source(name):
     rec = read_origin(name)
     if not rec: return None
     path, _meta, moved = rec
-    return {"kind": source_kind(path), "path": path, "missing": not os.path.isfile(path), "moved": moved,
+    return {"kind": source_kind(path), "path": path, "missing": not os.path.isfile(path) and not installed_image(name), "moved": moved,
             "moved_exists": bool(moved and os.path.isfile(moved))}
 
 
@@ -305,7 +315,7 @@ def pending_stale(name, p):
     """Why the decision P no longer applies, or None while it does."""
     rec = read_origin(name)
     if not rec or rec[0] != p["old"]: return "what the name belongs to has changed since"
-    if not os.path.isfile(p["new"]): return f"{tilde(p['new'])} is gone"
+    if not os.path.isfile(p["new"]) and installed_launcher(name) != p["new"]: return f"{tilde(p['new'])} is gone"     # a compressed install is only mounted while it runs
     if os.path.isfile(p["old"]) != (p["rule"] == "d"): return f"{tilde(p['old'])} is back" if p["rule"] == "c" else f"{tilde(p['old'])} is gone"
     return None
 
@@ -315,6 +325,21 @@ def pending_decisions():
     try: names = sorted(os.listdir(f"{CONF}/pending"))
     except OSError: return {}
     return {n: p for n in names if NAME_RE.match(n) and (p := read_pending(n)) and not pending_stale(n, p)}
+
+
+def pending_since(name, t):
+    """True when a decision for NAME is waiting that was written at or after time T."""
+    try: return os.stat(f"{CONF}/pending/{name}").st_mtime >= t and name in pending_decisions()
+    except OSError: return False
+
+
+def pending_text(scope, p):
+    """What the decision P is about, for the page and for the question after Launch."""
+    if p["rule"] == "d":
+        return (f"The original is still at {tilde(p['old'])}. A different file now wants the name {scope} and would share its settings and private home. "
+                "Accept only if it really is the same program; for a different one start it with --name=OTHER in a terminal instead.")
+    return (f"{scope} was first run from {tilde(p['old'])}, which is gone. Now it is started from {tilde(p['new'])}. "
+            "If that is the same program, accept it. Until you decide, sbx won't start it.")
 
 
 def program_groups():
@@ -357,17 +382,28 @@ def in_path(name):
     return which_program(name) is not None
 
 
+def installed_image(name):
+    """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
+    try:
+        with open(f"{INSTALLED}/{name}") as f: lines = f.read().splitlines()
+    except OSError:
+        return None
+    img = next((l[6:] for l in lines[1:] if l.startswith("image=")), None)
+    return img if img and img.startswith("/") and os.path.isfile(img) else None
+
+
 def installed_launcher(name):
-    """The launcher file `sbx install` recorded for NAME (a file without the execute bit; sbx sets it for the run), or None."""
+    """The launcher file `sbx install` recorded for NAME (a file without the execute bit; sbx sets it for the run), or None.
+    A compressed install counts while its image is there: sbx mounts it when the program starts."""
     if not NAME_RE.match(name): return None
     try:
         with open(f"{INSTALLED}/{name}") as f: p = f.readline().strip()
     except OSError:
         return None
-    return p if p.startswith("/") and os.path.isfile(p) else None
+    return p if p.startswith("/") and (os.path.isfile(p) or installed_image(name)) else None
 
 
-INSTALLED_NOTE = "Added by sbx install: the program’s own files. Remove only if it still starts."
+INSTALLED_NOTE = "Added by sbx install: the program needs it to start."
 
 
 def is_installed(name):

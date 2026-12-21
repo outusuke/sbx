@@ -1238,6 +1238,14 @@ class Units(unittest.TestCase):
         self.assertIn("sbx rebind game", self.said[-1])
         self.assertEqual(S["pending_names"](), ["game"])
 
+    def test_no_notification_when_the_window_started_the_program(self):
+        self._origins()
+        old = self.write("Downloads/Crash", "one"); self.origin("game", old); os.unlink(old)
+        new = self.write("Games/CrashDeluxe", "two")
+        with mock.patch.dict(os.environ, {"SBX_FROM_GUI": "1"}):
+            self.assertFalse(self.origin("game", new))
+        self.assertEqual(self.pinged, []); self.assertEqual(self.S["pending_names"](), ["game"])
+
     def test_a_different_program_while_the_original_exists_is_refused_and_left_pending(self):
         self._origins(); S = self.S
         old = self.write("apps/firefox", "the real one"); self.origin("ff", old)
@@ -1313,6 +1321,19 @@ class Units(unittest.TestCase):
         self.assertIsNone(S["read_pending"]("ff")); self.assertEqual(self.recorded("ff")[0], old)
         with self.assertRaises(SystemExit): S["cmd_rebind"](["--dismiss", "ff"])
         self.assertFalse(self.origin("ff", evil)); self.assertEqual(S["read_pending"]("ff")["rule"], "d")      # the next run asks again
+
+    def test_a_decision_for_an_unmounted_compressed_install_still_waits(self):
+        self._origins(); S = self.S; h = self.home
+        old = self.write("Downloads/Crash", "one"); self.origin("game", old); os.unlink(old)
+        new = f"{h}/Apps/game/AppRun"; img = self.write("Apps/.images/game.sqfs", "hsqs")      # the mount is gone once sbx stops
+        os.makedirs(S["INSTALLED"], exist_ok=True)
+        with open(f"{S['INSTALLED']}/game", "w") as f: f.write(f"{new}\n1:2\nimage={img}\n")
+        S["write_pending"]("game", old, new, "c", "why")
+        self.assertEqual(S["pending_names"](), ["game"])
+        os.unlink(img); self.assertIn("is gone", S["pending_stale"]("game", S["read_pending"]("game")))
+        self.write("Apps/.images/game.sqfs", "hsqs")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_rebind"](["game"])
+        self.assertEqual(self.recorded("game")[0], new); self.assertEqual(S["pending_names"](), [])
 
     def test_a_pending_decision_goes_away_when_the_situation_does(self):
         self._origins(); S = self.S
@@ -2422,8 +2443,45 @@ class Units(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()): S["cmd_desktop"](["--remove", "firefox"])
         self.assertTrue(os.path.exists(f"{h}/.local/share/applications/org.other.firefox.desktop"))
 
+    def test_a_package_that_has_the_menu_entries_makes_the_install_commands_do_nothing(self):
+        S, h = self.S, self.home
+        pkg = f"{h}/pkg"; os.makedirs(pkg)
+        for n in ("org.sbx.Gui.desktop", "sbx-install.desktop"): open(f"{pkg}/{n}", "w").write("[Desktop Entry]\n")
+        S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
+        mine = f"{h}/.local/share/applications"
+        self.write(".local/share/applications/org.sbx.Gui.desktop", "[Desktop Entry]\nExec=/usr/local/bin/sbx-gui\n"); self.write(".local/share/applications/sbx-install.desktop", "X-Sbx-Installer=true\n")
+        with mock.patch.object(S["subprocess"], "run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+            S["cmd_menu"](True); S["cmd_installer"](True)
+        run.assert_not_called()                                                                              # sbx-gui is not asked to write its own copy
+        self.assertFalse(os.path.exists(f"{mine}/org.sbx.Gui.desktop") or os.path.exists(f"{mine}/sbx-install.desktop"))
+        self.assertEqual(out.getvalue().count("the package put it there"), 2)
+        self.write(".local/share/applications/sbx-install.desktop", "not ours")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_installer"](True)
+        self.assertTrue(os.path.exists(f"{mine}/sbx-install.desktop"), "a file sbx didn't write stays")
+        self.write(".local/share/applications/org.sbx.Gui.desktop", "[Desktop Entry]\nExec=/opt/other/app\n")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_menu"](True)
+        self.assertTrue(os.path.exists(f"{mine}/org.sbx.Gui.desktop"), "a launcher that doesn't start sbx-gui stays")
+
+    def test_doctor_notes_a_second_copy_of_sbx_and_launchers_that_hide_the_packaged_ones(self):
+        S, h = self.S, self.home
+        a, b = f"{h}/local", f"{h}/usr"; os.makedirs(a); os.makedirs(b)
+        notes = lambda: S["install_notes"]((a, b))
+        self.assertEqual(notes(), [])
+        open(f"{b}/sbx", "w").write("package"); self.assertEqual(notes(), [], "one copy is fine")
+        open(f"{a}/sbx", "w").write("by hand")
+        (level, text, hint), = notes()
+        self.assertEqual(level, "WARN"); self.assertIn(f"{a}/sbx", text); self.assertIn(f"sudo rm {a}/sbx {a}/sbx-gui", hint)
+        os.unlink(f"{a}/sbx"); os.symlink(f"{b}/sbx", f"{a}/sbx"); self.assertEqual(notes(), [], "a link to the same file is one copy")
+        pkg = f"{h}/pkg"; os.makedirs(pkg); open(f"{pkg}/sbx-install.desktop", "w").write("packaged")
+        S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
+        self.write(".local/share/applications/sbx-install.desktop", "packaged"); self.assertEqual(notes(), [])
+        self.write(".local/share/applications/sbx-install.desktop", "pointing at /usr/local/bin")
+        (level, text, hint), = [n for n in notes() if "Install in sbx" in n[1]]
+        self.assertIn("sbx desktop --remove-installer", hint)
+
     def test_menu_commands(self):
         S, h = self.S, self.home
+        S["PACKAGED_APPS"] = f"{h}/no-package"                                                              # a package on this computer must not change the test
         desk = f"{h}/.local/share/applications/org.sbx.Gui.desktop"; icon = f"{h}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"
         out = io.StringIO()
         with contextlib.redirect_stdout(out): S["cmd_menu"](False)
@@ -2478,6 +2536,159 @@ class Units(unittest.TestCase):
         with open(dest, "w") as f: f.write("[Desktop Entry]\nName=mine\n")                      # not ours: left alone
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["cmd_opener"](False)
         self.assertTrue(os.path.exists(dest))
+
+    def test_appimage_handler(self):
+        S = self.S
+        rule = S["binfmt_rule"]("/usr/local/bin/sbx-appimage")
+        self.assertRegex(rule, r"^:sbx-appimage:M::\\x7fELF(\\x00){4}AI\\x02:(\\xff){4}(\\x00){4}(\\xff){3}:/usr/local/bin/sbx-appimage:$")
+        d = f"{self.tmp}/binfmt"; os.makedirs(d)
+        for n, t in (("register", ""), ("status", "enabled\n"), ("sbx-appimage", "enabled\n"), ("python3.12", "enabled\ninterpreter /usr/bin/python3.12\nmagic 6f0d0d0a\n"),
+                     ("AppImageLauncher", "enabled\n"), ("other", "enabled\nmagic 7f454c4600000000414902\n")):
+            with open(f"{d}/{n}", "w") as f: f.write(t)
+        with mock.patch.dict(S, {"BINFMT_DIR": d}):
+            self.assertEqual(S["other_appimage_handlers"](), ["AppImageLauncher", "other"])
+            self.assertTrue(S["appimage_on"]())
+        with mock.patch.dict(S, {"BINFMT_DIR": f"{self.tmp}/none"}): self.assertFalse(S["appimage_on"]())
+
+    def test_appimage_start_passes_the_arguments_on(self):
+        S = self.S
+        img = f"{self.tmp}/Foo-1.AppImage"
+        with open(img, "wb") as f: f.write(b"\x7fELF" + b"\0" * 4 + b"AI\x02" + b"\0" * 60)
+        with mock.patch.dict(S, {"run_appimage_once": mock.Mock()}):
+            S["appimage_start"]([img, "--x", "y"]); S["run_appimage_once"].assert_called_once_with(img, ["--x", "y"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["appimage_start"]([f"{self.tmp}/missing"])
+
+    def test_a_double_clicked_appimage_asks_install_or_run_once(self):
+        S = self.S
+        conf = f"{self.tmp}/conf"; os.makedirs(conf)
+        img = f"{self.tmp}/Foo-1.AppImage"
+        with open(img, "wb") as f: f.write(b"\x7fELF" + b"\0" * 4 + b"AI\x02" + b"\0" * 60)
+        patch = {"CONF": conf, "ASK_FLAG": f"{conf}/appimage-ask", "ASK_SKIP": f"{conf}/appimage-no-ask", "APPS": f"{self.tmp}/Apps", "has_terminal": lambda: False,
+                 "appimage_on": lambda: True, "run_appimage_once": mock.Mock(), "install_with_popup": mock.Mock(), "ask_install_or_once": mock.Mock(return_value="once")}
+        with mock.patch.dict(S, patch), mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0", "SBX_ACTIVE": ""}):
+            ask, once, inst = S["ask_install_or_once"], S["run_appimage_once"], S["install_with_popup"]
+            S["appimage_start"]([img]); ask.assert_not_called(); once.assert_called_once()
+            with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["ask", "on"])
+            once.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once_with("foo", False); once.assert_called_once()
+            ask.return_value = "install"; once.reset_mock(); S["appimage_start"]([img]); inst.assert_called_once_with([img], img); once.assert_not_called()
+            ask.return_value = None; inst.reset_mock(); S["appimage_start"]([img]); once.assert_not_called(); inst.assert_not_called()
+            for why, args, extra in (("arguments", [img, "x"], {}), ("a terminal", [img], {"has_terminal": lambda: True}), ("an installed app", [img], {})):
+                if why == "an installed app": os.makedirs(f"{self.tmp}/Apps/foo")
+                ask.reset_mock()
+                with mock.patch.dict(S, extra): S["appimage_start"](args)
+                ask.assert_not_called()
+            os.rmdir(f"{self.tmp}/Apps/foo")
+            ask.return_value = "always"; ask.reset_mock(); once.reset_mock(); S["appimage_start"]([img]); once.assert_called_once()
+            ask.reset_mock(); S["appimage_start"]([img]); ask.assert_not_called()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): S["cmd_appimage"](["ask", "status"]); S["cmd_appimage"](["ask", "reset"])
+            self.assertIn("not asked again for: foo", out.getvalue())
+            ask.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once()
+        with mock.patch.dict(S, patch), mock.patch.dict(S, {"appimage_on": lambda: False}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            S["cmd_appimage"](["ask", "on"])
+
+    def test_the_install_or_run_once_dialog(self):
+        S = self.S
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        with mock.patch.dict(S, {"ask_in_window": lambda *a: "cancel"}): self.assertIsNone(S["ask_install_or_once"]("Foo"))
+        with mock.patch.dict(S, {"ask_in_window": lambda *a: "always"}): self.assertEqual(S["ask_install_or_once"]("Foo"), "always")
+        S["ask_in_window"], keep = lambda *a: None, S["ask_in_window"]
+        self.addCleanup(S.__setitem__, "ask_in_window", keep)
+        with mock.patch.object(S["subprocess"], "run", run), mock.patch.object(S["shutil"], "which", lambda t: t if t == "zenity" else None):
+            self.assertEqual(S["ask_install_or_once"]("Foo"), "install")
+            for out, want in (("Run once\n", "once"), ("Run once, don't ask again\n", "always"), ("", None)):
+                run.return_value = subprocess.CompletedProcess([], 1, out, ""); self.assertEqual(S["ask_install_or_once"]("Foo"), want)
+        with mock.patch.object(S["subprocess"], "run", run), mock.patch.object(S["shutil"], "which", lambda t: t if t == "kdialog" else None):
+            for rc, want in ((0, "install"), (1, "once"), (2, None)):
+                run.return_value = subprocess.CompletedProcess([], rc, "", ""); self.assertEqual(S["ask_install_or_once"]("Foo"), want)
+        with mock.patch.object(S["shutil"], "which", lambda t: None): self.assertEqual(S["ask_install_or_once"]("Foo"), "once", "no dialog: run once, as before")
+
+    def test_the_question_is_asked_in_sbx_gui_only_when_it_is_root_owned(self):
+        S = self.S
+        ask = lambda: S["ask_in_window"](["--ask-appimage", "foo"], ("once", "cancel"))
+        fake = types.SimpleNamespace(st_uid=0, st_mode=0o100755)
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "once\n", ""))
+        with mock.patch.object(S["os"], "stat", lambda p: fake), mock.patch.object(S["subprocess"], "run", run):
+            self.assertEqual(ask(), "once")
+            self.assertEqual(run.call_args[0][0], ["/usr/local/bin/sbx-gui", "--ask-appimage", "foo"])
+            run.return_value = subprocess.CompletedProcess([], 1, "once\n", ""); self.assertIsNone(ask(), "a crash falls back to the old dialog")
+            run.return_value = subprocess.CompletedProcess([], 0, "nonsense\n", ""); self.assertIsNone(ask())
+            run.side_effect = subprocess.TimeoutExpired("sbx-gui", 300); self.assertEqual(ask(), "cancel")
+        for st in (types.SimpleNamespace(st_uid=1000, st_mode=0o100755), types.SimpleNamespace(st_uid=0, st_mode=0o100775)):
+            run.reset_mock(); run.side_effect = None
+            with mock.patch.object(S["os"], "stat", lambda p, st=st: st), mock.patch.object(S["subprocess"], "run", run): self.assertIsNone(ask())
+            run.assert_not_called()
+
+    def test_preview_mounts_a_compressed_install_and_lets_it_go(self):
+        S = load_sbx(); seen = []
+        def build(*a):
+            seen.append("build")
+            if len(seen) > 3: raise SystemExit(1)
+            return "foo", ["cmd"], {"prefix": [], "wrap": []}
+        S.update(compressed_name=lambda p: "foo", mount_image=lambda n: seen.append("mount") or "lock",
+                 release_image=lambda n, u: seen.append("release"), build=build)
+        with mock.patch.object(sys, "argv", ["sbx", "preview", "/x/Apps/foo/AppRun"]):
+            with contextlib.redirect_stdout(io.StringIO()): S["main"]()
+            self.assertEqual(seen, ["mount", "build", "release"])
+            self.assertRaises(SystemExit, S["main"])
+        self.assertEqual(seen[3:], ["mount", "build", "release"], "also when the preview fails")
+
+        with open(f"{HERE}/sbx.1") as f: man = f.read()
+        with open(f"{HERE}/README.md") as f: readme = f.read()
+        self.assertIn("sbx appimage", man); self.assertIn("sbx appimage", readme); self.assertIn("sbx appimage", self.S["USAGE"]); self.assertIn("appimage", self.S["COMMANDS"])
+
+    def test_compressed_by_default(self):
+        S = self.S
+        flag = f"{self.tmp}/conf/compressed-installs"
+        with mock.patch.dict(S, {"COMPRESS_FLAG": flag, "CONF": f"{self.tmp}/conf"}):
+            with mock.patch.dict(S, {"image_tools": lambda: ["squashfuse"]}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["cmd_appimage"](["compressed", "on"])
+            self.assertFalse(S["compressed_by_default"]())
+            with mock.patch.dict(S, {"image_tools": lambda: []}), contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["compressed", "on"])
+            self.assertTrue(S["compressed_by_default"]())
+            with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["compressed", "off"]); S["cmd_appimage"](["compressed", "off"])
+            self.assertFalse(S["compressed_by_default"]())
+
+    def test_launchers_get_an_sbx_settings_action(self):
+        S = self.S
+        plain = "[Desktop Entry]\nName=Foo\nExec=foo\n"
+        with mock.patch.dict(S, {"root_owned_gui": lambda: "/usr/local/bin/sbx-gui"}):
+            t, _ = S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")
+            self.assertIn("Actions=sbx-settings;\n", t); self.assertIn("[Desktop Action sbx-settings]\nName=sbx settings…\nExec=/usr/local/bin/sbx-gui foo\n", t)
+            t2, _ = S["rewrite_desktop"]("[Desktop Entry]\nName=Foo\nExec=foo\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=foo -n\n", "/usr/bin/sbx", name="foo")
+            self.assertIn("Actions=new;sbx-settings;\n", t2); self.assertEqual(t2.count("[Desktop Action sbx-settings]"), 1)
+            self.assertEqual(S["add_settings_action"](t, "foo"), t, "only once")
+            self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx")[0], "no name, no program page to open")
+        with mock.patch.dict(S, {"root_owned_gui": lambda: None}): self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")[0])
+
+    def test_find_icon_follows_inner_links_and_reads_hicolor_and_diricon(self):
+        S = self.S; png = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 256, 256) + b"\0" * 8
+        desk, deep = b"[Desktop Entry]\nIcon=foo\n", "usr/share/icons/hicolor/256x256/apps/foo.png"
+
+        def tree(files, links=()):
+            d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+            for p, data in files.items():
+                os.makedirs(os.path.dirname(f"{d}/{p}"), exist_ok=True)
+                with open(f"{d}/{p}", "wb") as fh: fh.write(data)
+            for p, to in links: os.symlink(to, f"{d}/{p}")
+            return d
+        d = tree({"foo.desktop": desk, deep: png}, [("foo.png", deep)])
+        self.assertEqual(os.path.realpath(S["find_icon"](d, "foo")), os.path.realpath(f"{d}/{deep}"), "a link that stays in the folder")
+        d = tree({"foo.desktop": desk, deep: png}); self.assertEqual(S["find_icon"](d, "foo"), f"{d}/{deep}", "only in hicolor")
+        d = tree({"foo.desktop": desk, ".DirIcon": png}); self.assertEqual(S["find_icon"](d, "foo"), f"{d}/.DirIcon")
+        out = tree({"x.png": png}); d = tree({"foo.desktop": desk}, [("foo.png", f"{out}/x.png")])
+        self.assertEqual(S["find_icon"](d, "foo"), "foo", "a link out of the folder is not followed")
+
+    def test_a_run_once_copy_never_becomes_the_origin_of_a_name(self):
+        S = self.S; d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True); S["CONF"] = f"{d}/conf"
+        once = lambda n: f"{d}/cache/sbx/once.{n}/root/AppRun"; real = f"{d}/Apps/foo/AppRun"
+        for p in (once("a"), once("b"), real):
+            os.makedirs(os.path.dirname(p)); open(p, "w").write("same")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": f"{d}/cache"}):
+            S["check_origin"]("foo", once("a")); self.assertIsNone(S["read_origin"]("foo"))
+            S["write_origin"]("foo", once("a"))                                          # what an older version left behind
+            S["check_origin"]("foo", once("b")); self.assertIsNone(S["read_origin"]("foo"), "the stale record is dropped")
+            S["check_origin"]("foo", real); self.assertEqual(S["read_origin"]("foo")[0], real)
+            S["check_origin"]("foo", once("a")); self.assertEqual(S["read_origin"]("foo")[0], real, "same program, still owned by the real file")
 
     def test_exit_codes(self):
         e = self.S["exit_code"]
@@ -2930,10 +3141,12 @@ class Install(unittest.TestCase):
         os.chmod(f"{self.inst}/sbx", 0o755)
         self.S = load_sbx()
         self.S.update(HOME=self.home, CONF=f"{self.home}/.config/sbx", HOMES=f"{self.home}/.sbx-homes", APPS=f"{self.home}/Apps",
-                      INSTALLED=f"{self.home}/.config/sbx/installed", ICON_THEME=f"{self.home}/.local/share/icons/hicolor")
+                      INSTALLED=f"{self.home}/.config/sbx/installed", ICON_THEME=f"{self.home}/.local/share/icons/hicolor",
+                      COMPRESS_FLAG=f"{self.home}/.config/sbx/compressed-installs")
         self.warned = []
         self.S["warn"] = self.warned.append
         self.S["ask_about_same_name"] = lambda n, o: True                                              # (the real ones may open a dialog)
+        self.real_image_tools, self.real_ask_to_install = self.S["image_tools"], self.S["ask_to_install"]
         self.S["ask_to_install"] = lambda n, s, d: True
         self.S["ask_to_rename"] = lambda n, alt: None                                                  # nothing can ask: tests that want a rename set their own
         self.dl = f"{self.tmp}/dl"; os.makedirs(self.dl)
@@ -2960,6 +3173,250 @@ class Install(unittest.TestCase):
             try: self.S[fn](list(args))
             except SystemExit as e: code = e.code if e.code is not None else 0
         return code, out.getvalue(), err.getvalue()
+
+    def appimage(self, name="Foo-1.2.3-x86_64.AppImage", files=None, kind=b"AI\x02", links=None):
+        """A tiny type 2 AppImage under dl/: a 64-byte ELF header (no real runtime), then a squashfs image."""
+        if not (shutil.which("mksquashfs") and shutil.which("unsquashfs") and shutil.which("bwrap")): self.skipTest("needs squashfs-tools and bubblewrap")
+        files = files if files is not None else {"AppRun": b"#!/bin/sh\necho hi\n", "foo.desktop": b"[Desktop Entry]\nName=Foo\nIcon=foo\n", "usr/share/foo.txt": b"x"}
+        root = f"{self.tmp}/img-{name}"; shutil.rmtree(root, ignore_errors=True)
+        for rel, data in files.items():
+            p = f"{root}/{rel}"; os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f: f.write(data)
+            os.chmod(p, 0o755 if rel == "AppRun" else 0o644)
+        for rel, target in (links or {}).items(): os.symlink(target, f"{root}/{rel}")
+        os.makedirs(root, exist_ok=True)
+        subprocess.run(["mksquashfs", root, f"{root}.sqfs", "-noappend", "-quiet", "-all-root"], check=True, stdout=subprocess.DEVNULL)
+        h = bytearray(64); h[0:4] = b"\x7fELF"; h[4] = 2; h[5] = 1; h[6] = 1; h[8:11] = kind
+        struct.pack_into("<HHI", h, 16, 2, 0x3e, 1); struct.pack_into("<Q", h, 40, 64); struct.pack_into("<HHHHHH", h, 52, 64, 0, 0, 64, 0, 0)
+        path = f"{self.dl}/{name}"
+        with open(f"{root}.sqfs", "rb") as img, open(path, "wb") as f: f.write(bytes(h)); f.write(img.read())
+        os.chmod(path, 0o755)
+        return path
+
+    def test_an_appimage_is_recognised_by_its_header_and_the_image_found(self):
+        S = self.S; ai = self.appimage()
+        self.assertEqual(S["appimage_kind"](ai), "2"); self.assertEqual(S["appimage_offset"](ai), 64)
+        self.assertEqual(S["appimage_kind"](self.appimage("old.AppImage", kind=b"AI\x01")), "1")
+        self.assertIsNone(S["appimage_kind"]("/bin/true")); self.assertIsNone(S["appimage_kind"](f"{self.tmp}/nope"))
+        with open(f"{self.dl}/text", "w") as f: f.write("#!/bin/sh\n" * 20)
+        self.assertIsNone(S["appimage_kind"](f"{self.dl}/text"))
+
+    def test_the_name_of_an_appimage_drops_version_and_architecture(self):
+        g = self.S["guess_name"]
+        for f, want in (("Foo-1.2.3-x86_64.AppImage", "foo"), ("Foo.AppImage", "foo"), ("Foo-x86_64.AppImage", "foo"), ("Krita-5.2.2-x86_64.appimage", "krita"),
+                        ("balenaEtcher-1.18.11-x64.AppImage", "balenaetcher"), ("My_App_aarch64.AppImage", "my_app")):
+            self.assertEqual(g(f"/x/{f}"), want, f)
+
+    def test_install_an_appimage_then_uninstall(self):
+        h = self.home; ai = self.appimage()
+        code, out, err = self.call("cmd_install", ai)
+        self.assertIsNone(code, err)
+        app = f"{h}/Apps/foo"
+        self.assertTrue(os.stat(f"{app}/AppRun").st_mode & 0o111); self.assertTrue(os.path.isfile(f"{app}/usr/share/foo.txt"))
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
+        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.readline(), f"{app}/AppRun\n")
+        with open(f"{h}/.local/share/applications/foo.desktop") as f: self.assertIn(f"Exec={self.inst}/sbx --name=foo {app}/AppRun %U", f.read())
+        self.assertTrue(os.path.exists(ai), "the AppImage is left where it is")
+        self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [], "no temporary folder left")
+        code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err); self.assertIn("already installed", out)
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0]); self.assertFalse(os.path.lexists(app))
+
+    def test_an_appimage_install_keeps_your_settings_and_adds_appdir_once(self):
+        h = self.home; os.makedirs(f"{h}/.config/sbx/apps")
+        with open(f"{h}/.config/sbx/apps/foo.conf", "w") as f: f.write("net=0\nread_only=~/Apps/foo")
+        self.assertIsNone(self.call("cmd_install", self.appimage())[0])
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"net=0\nread_only=~/Apps/foo\nsetenv=APPDIR={h}/Apps/foo\n")
+        self.assertFalse(self.S["ensure_appdir"](f"{h}/.config/sbx/apps/foo.conf", f"{h}/Apps/foo"), "a second call adds nothing")
+
+    def test_an_appimage_that_cannot_be_installed_leaves_nothing_behind(self):
+        h = self.home
+        for ai, why in ((self.appimage("old-1.0.AppImage", kind=b"AI\x01"), "type 1"), (self.appimage("noapprun-1.0.AppImage", files={"x.txt": b"x"}), "no AppRun"),
+                        (self.appimage("evil-1.0.AppImage", links={"leak": "/etc/passwd"}), "points outside")):
+            code, _, err = self.call("cmd_install", ai)
+            self.assertEqual(code, 1, why); self.assertIn(why, err)
+        bad = f"{self.dl}/bad-1.0.AppImage"
+        with open(self.appimage("tmp-1.0.AppImage"), "rb") as f: head = f.read(64)
+        with open(bad, "wb") as f: f.write(head + b"not a squashfs image" * 10)
+        code, _, err = self.call("cmd_install", bad); self.assertEqual(code, 1); self.assertIn("can't find the squashfs image", err)
+        left = [n for n in os.listdir(f"{h}/Apps")] if os.path.isdir(f"{h}/Apps") else []
+        self.assertEqual(left, [], "no folder, no temporary folder"); self.assertFalse(os.path.exists(f"{h}/.config/sbx/installed"))
+
+    def test_an_appimage_install_says_what_is_missing(self):
+        ai = self.appimage(); real = shutil.which
+        with mock.patch.object(shutil, "which", lambda c, *a, **k: None if c == "unsquashfs" else real(c, *a, **k)):
+            code, _, err = self.call("cmd_install", ai)
+        self.assertEqual(code, 1); self.assertIn("unsquashfs is missing", err); self.assertIn("squashfs-tools", err)
+
+    def test_run_once_unpacks_to_a_temporary_folder_and_deletes_it(self):
+        S = self.S; ai = self.appimage(); seen = []
+        def fake_open(a, name=None, extra=(), args=()):
+            seen.append((a[0], name, extra, os.path.isfile(a[0]), os.path.dirname(a[0])))
+            sys.exit(3)
+        S["cmd_open"] = fake_open
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": f"{self.home}/.cache", "SBX_ACTIVE": ""}), mock.patch.object(os, "geteuid", return_value=1000), \
+             contextlib.redirect_stderr(io.StringIO()):
+            os.environ.pop("SBX_ACTIVE")
+            with self.assertRaises(SystemExit) as cm: S["run_appimage_once"](ai)
+        self.assertEqual(cm.exception.code, 3)
+        prog, name, extra, existed, root = seen[0]
+        self.assertTrue(prog.endswith("/root/AppRun") and existed and name == "foo")
+        self.assertEqual(extra, ("--name=foo", f"--read-only={root}", f"--setenv=APPDIR={root}"))
+        self.assertEqual(os.listdir(f"{self.home}/.cache/sbx"), [], "the unpacked folder is gone"); self.assertTrue(os.path.exists(ai))
+        self.assertFalse(os.path.exists(f"{self.home}/.config/sbx/installed"), "nothing was installed")
+
+    def fuse_or_skip(self):
+        if self.real_image_tools(): self.skipTest("needs squashfuse, fusermount3 and /dev/fuse")
+
+    def test_a_compressed_install_keeps_the_image_and_mounts_it_while_something_uses_it(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"
+        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err)
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertEqual(os.listdir(app), [], "not mounted when nothing runs")
+        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.read().splitlines()[2], f"image={h}/Apps/.images/foo.AppImage")
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
+        self.assertEqual(S["installed_launcher"]("foo"), f"{app}/AppRun", "an unmounted compressed install still counts as installed")
+        one = S["mount_image"]("foo"); two = S["mount_image"]("foo")
+        self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(S["is_mounted"](app))
+        S["release_image"]("foo", one); self.assertTrue(S["is_mounted"](app), "the second user still has it")
+        S["release_image"]("foo", two); self.assertFalse(S["is_mounted"](app)); self.assertEqual(os.listdir(app), [])
+        self.assertFalse(os.path.exists(ai), "moved, not copied")
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
+        self.assertFalse(os.path.lexists(app)); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
+
+    def test_running_a_compressed_install_mounts_it_first_and_unmounts_it_after(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"; seen = []
+        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
+        S["run_program"] = lambda prog, args, opts: seen.append((os.path.isfile(prog), S["is_mounted"](app))) or sys.exit(7)
+        with mock.patch.dict(os.environ, {"SBX_ACTIVE": ""}), mock.patch.object(os, "geteuid", return_value=1000):
+            os.environ.pop("SBX_ACTIVE")
+            with self.assertRaises(SystemExit) as cm: S["run"](f"{app}/AppRun", [], {})
+        self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](app))
+
+    def test_uninstalling_a_compressed_install_trashes_the_appimage_from_its_old_path(self):
+        self.fuse_or_skip(); S = self.S; ai = self.appimage(); trashed = []
+        S["move_to_trash"] = lambda p: (trashed.append(p), os.unlink(p))
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0]); self.assertFalse(os.path.exists(ai))
+        code, out, err = self.call("cmd_uninstall", "--yes", "foo"); self.assertIsNone(code, err)
+        self.assertEqual(trashed, [ai]); self.assertIn("moved to the Trash", out)
+
+    def test_a_symlinked_appimage_is_copied_not_moved(self):
+        self.fuse_or_skip(); ai = self.appimage(); link = f"{self.dl}/link.AppImage"; os.symlink(ai, link)
+        self.assertIsNone(self.call("cmd_install", link, "foo", "--compressed")[0])
+        self.assertTrue(os.path.islink(link)); self.assertTrue(os.path.isfile(ai))
+
+    def test_an_older_bare_squashfs_install_is_never_just_deleted(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        self.assertIsNone(self.call("cmd_install", self.appimage(), "--compressed")[0])
+        os.rename(f"{h}/Apps/.images/foo.AppImage", f"{h}/Apps/.images/foo.sqfs")
+        rec = f"{h}/.config/sbx/installed/foo"
+        with open(rec) as f: kept = f.read().splitlines()[:2]
+        with open(rec, "w") as f: f.write("\n".join(kept) + f"\nimage={h}/Apps/.images/foo.sqfs\n")
+        def trash(p): os.rename(p, f"{self.tmp}/trashed")
+        S["move_to_trash"] = trash
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0]); self.assertTrue(os.path.isfile(f"{self.tmp}/trashed"))
+
+    def test_a_failed_compressed_update_keeps_the_old_install(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        self.assertIsNone(self.call("cmd_install", self.appimage(), "--compressed")[0])
+        S["ask_to_replace"] = lambda n, d: True
+        code, _, err = self.call("cmd_install", self.appimage("Foo-2.0-x86_64.AppImage", files={"x.txt": b"x"}))
+        self.assertEqual(code, 1); self.assertIn("no AppRun", err)
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertIsNotNone(S["installed_launcher"]("foo"))
+        self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".look")], [])
+
+    def test_a_compressed_install_that_cannot_be_made_leaves_nothing_behind(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        code, _, err = self.call("cmd_install", self.appimage("noapprun-1.0.AppImage", files={"x.txt": b"x"}), "--compressed")
+        self.assertEqual(code, 1); self.assertIn("no AppRun", err)
+        self.assertFalse(os.path.lexists(f"{h}/Apps/noapprun")); self.assertFalse(os.path.lexists(f"{h}/Apps/.images")); self.assertFalse(os.path.exists(f"{h}/.config/sbx/installed"))
+        _, tar = self.program(); code, _, err = self.call("cmd_install", tar, "--compressed")
+        self.assertEqual(code, 1); self.assertIn("AppImage only", err)
+        S["image_tools"] = lambda: ["squashfuse (sudo apt install squashfuse)"]
+        code, _, err = self.call("cmd_install", self.appimage(), "--compressed"); self.assertEqual(code, 1); self.assertIn("compressed install needs", err)
+
+    def test_the_compressed_default_decides_for_installs(self):
+        h, S = self.home, self.S; ai = self.appimage()
+        S["ask_without_terminal"] = lambda *a: self.fail("nothing is asked about compressing")
+        S["image_tools"] = lambda: []; S["compressed_by_default"] = lambda: False
+        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertIsNone(S["installed_image"]("foo"))
+        self.call("cmd_uninstall", "--yes", "foo")
+        S["compressed_by_default"] = lambda: True
+        self.assertIsNone(self.call("cmd_install", ai, "--unpacked")[0]); self.assertIsNone(S["installed_image"]("foo"), "--unpacked wins")
+        self.call("cmd_uninstall", "--yes", "foo")
+        self.fuse_or_skip(); S["image_tools"] = self.real_image_tools
+        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
+        self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertTrue(S["installed_image"]("foo"))
+
+    def test_updating_an_appimage_keeps_how_it_was_installed(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
+        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
+        self.appimage(); os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True   # a new download
+        S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)   # gio will not trash inside /tmp
+        code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
+        self.assertTrue(S["installed_image"]("foo"), "still compressed")
+
+    def test_a_newer_appimage_updates_without_a_second_question(self):
+        S = self.S; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        self.appimage(); os.utime(ai, ns=(1, 1))
+        S["ask_to_replace"] = lambda n, d: self.fail("asked twice")
+        S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        code, out, err = self.call("cmd_install", "--update", ai); self.assertIsNone(code, err)
+        self.assertEqual(S["installed_stamp"]("foo"), S["archive_stamp"](ai))
+        self.assertEqual(S["installed_value"]("foo", "appname"), "Foo")
+
+    def test_another_app_with_the_same_file_name_does_not_replace_the_install(self):
+        h = self.home; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        for desktop in (b"[Desktop Entry]\nName=Bar\n", b""):
+            self.appimage(files={"AppRun": b"#!/bin/sh\n", "foo.desktop": desktop}); os.utime(ai, ns=(1, 1))
+            code, out, err = self.call("cmd_install", "--update", ai)
+            self.assertEqual(code, 1); self.assertIn("is 'Foo'", err)
+            self.assertTrue(os.path.isfile(f"{h}/Apps/foo/usr/share/foo.txt"))
+
+    def test_a_double_click_on_an_installed_appimage_starts_it_or_offers_an_update(self):
+        S = self.S; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        start, ask, inst = mock.Mock(), mock.Mock(return_value="install"), mock.Mock()
+        S.update(start_installed=start, ask_install_or_once=ask, install_with_popup=inst, ask_by_default=lambda: True,
+                 has_terminal=lambda: False, ASK_SKIP=f"{self.tmp}/skip", run_appimage_once=mock.Mock())
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0", "SBX_ACTIVE": ""}):
+            S["appimage_start"]([ai]); start.assert_called_once_with("foo"); ask.assert_not_called()
+            os.utime(ai, ns=(1, 1))
+            S["appimage_start"]([ai]); ask.assert_called_once_with("foo", True); inst.assert_called_once_with(["--update", ai], ai)
+
+    def test_the_install_question_says_whether_it_stays_compressed(self):
+        S = self.S; ai = self.appimage(); seen = []
+        S["ask_to_install"] = self.real_ask_to_install
+        S["ask_without_terminal"] = lambda q, t, ok: seen.append(q) or True
+        S["image_tools"] = lambda: []
+        S["compressed_by_default"] = lambda: False; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        S["compressed_by_default"] = lambda: True; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        S["image_tools"] = lambda: ["squashfuse"]; S["ask_to_install"]("foo", ai, "/x/Apps/foo")
+        self.assertIn("unpacked to", seen[0]); self.assertIn("stay compressed", seen[1]); self.assertIn("unpacked to", seen[2], "no tools: it unpacks")
+
+    def test_the_install_questions_use_the_sbx_window_first(self):
+        S = load_sbx(); seen = []
+        for answer, yes, conf in (("ok", True, "add"), ("cancel", False, None)):
+            S["ask_in_window"] = lambda args, answers, answer=answer: seen.append(args) or answer
+            self.assertIs(S["ask_without_terminal"]("text", "Install foo?", "Install"), yes)
+            with mock.patch.object(sys.stdin, "isatty", return_value=False, create=True):
+                self.assertEqual(S["ask_about_conf"]("foo", "/x/foo.conf", "/x/Apps/foo"), conf)
+        self.assertEqual(seen[0], ["--ask", "Install foo?", "Install", "text"])
+
+    def test_the_question_dialog_is_titled_with_the_program(self):
+        S = self.S; seen = []
+        with mock.patch.dict(S, {"ask_in_window": lambda *a: None, "shutil": types.SimpleNamespace(**{**vars(shutil), "which": lambda n: "/x/" + n if n == "zenity" else None}),
+                                 "subprocess": types.SimpleNamespace(**{**vars(subprocess), "run": lambda cmd, **k: seen.append(cmd) or types.SimpleNamespace(returncode=0)})}):
+            self.assertTrue(S["ask_without_terminal"]("text", "Install foo?", "Install"))
+        self.assertIn("--title=Install foo?", seen[0]); self.assertIn("--ok-label=Install", seen[0])
+
+    def test_open_with_offers_appimages_to_run_and_install(self):
+        for k in ("INSTALLER_MIMES", "OPENER_LISTED"):
+            self.assertIn("application/vnd.appimage", self.S[k]); self.assertIn("application/x-iso9660-appimage", self.S[k])
+        self.assertNotIn("application/vnd.appimage", self.S["OPENER_MIMES"], "never the default: a double-click still starts the AppImage itself")
 
     def test_the_name_is_guessed_from_the_file_name(self):
         g = self.S["guess_name"]
@@ -3206,6 +3663,7 @@ class Install(unittest.TestCase):
         folder, _ = self.program(top="firefox-1.0", files={"firefox": (self.dynamic_elf(), 0o755), "browser/chrome/icons/default/default128.png": (png, 0o644),
                                                            "browser/chrome/icons/default/default16.png": (png[:16] + struct.pack(">II", 16, 16) + b"\0" * 8, 0o644)})
         self.S["ICON_THEME"] = f"{h}/.local/share/icons/hicolor"
+        self.S["running"] = lambda n: False                                                           # a real firefox may be running
         code, out, err = self.call("cmd_install", folder, "firefox"); self.assertIsNone(code, err)
         with open(f"{h}/.local/share/applications/firefox.desktop") as fh: self.assertIn("Icon=sbx-firefox\n", fh.read())
         self.assertTrue(os.path.isfile(f"{h}/.local/share/icons/hicolor/128x128/apps/sbx-firefox.png"))
@@ -3274,6 +3732,7 @@ class Install(unittest.TestCase):
 
     def test_the_question_from_the_file_manager_uses_a_notification_button_or_refuses(self):
         S = load_sbx(); f = S["ask_about_same_name"]
+        S["ask_in_window"] = lambda *a: None
         def run(out, have):
             def fake(cmd, *a, **k):
                 if "--help" in cmd: return subprocess.CompletedProcess(cmd, 0, "  --action=ACTION", "")
@@ -3708,6 +4167,24 @@ class Hostile(unittest.TestCase):
         self.assertTrue(wanted, "found no install lines in the README")
         missing = [w for w in wanted if not os.path.exists(f"{HERE}/{w}")]
         self.assertEqual(missing, [], "the README installs files that are not in the repo")
+
+    def test_the_packaged_desktop_files_match_what_the_commands_write(self):
+        S = load_sbx()
+        with open(f"{HERE}/sbx-gui") as f: gui = f.read()
+        entry = re.search(r'^MENU_ENTRY = """(.*?)"""', gui, re.S | re.M).group(1).replace("@EXEC@", "/usr/bin/sbx-gui")
+        svg = re.search(r'^MENU_SVG = """(.*?)"""', gui, re.S | re.M).group(1)
+        want = {"org.sbx.Gui.desktop": entry, "org.sbx.Gui.svg": svg}
+        for name, text in want.items():
+            with open(f"{HERE}/packaging/{name}") as f: self.assertEqual(f.read(), text, name)
+        with open(f"{HERE}/packaging/sbx-install.desktop") as f: inst = f.read()
+        self.assertIn("Exec=/usr/bin/sbx install --notify %f\n", inst)
+        self.assertIn("MimeType=" + ";".join(S["INSTALLER_MIMES"]) + ";\n", inst)       # a new type there means a new line in the file
+        self.assertIn("X-Sbx-Installer=true", inst)
+        with open(f"{HERE}/packaging/nfpm.yaml") as f: spec = f.read()
+        self.assertIn("postinstall: packaging/postinstall.sh", spec)
+        self.assertEqual(subprocess.run(["sh", "-n", f"{HERE}/packaging/postinstall.sh"]).returncode, 0)
+        for dst in ("/usr/share/applications/org.sbx.Gui.desktop", "/usr/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg", "/usr/share/applications/sbx-install.desktop"):
+            self.assertIn(dst, spec)
 
     def test_the_installable_file_is_exactly_what_src_builds(self):
         r = subprocess.run([sys.executable, f"{HERE}/build.py", "--check"], capture_output=True, text=True)
@@ -4416,6 +4893,16 @@ class Gui(unittest.TestCase):
         os.unlink(evil); self.assertEqual(G["pending_decisions"](), {}); self.assertEqual(S["pending_names"](), [])
         for n in ("game", "ff"): self.assertEqual(G["pending_stale"](n, G["read_pending"](n)), S["pending_stale"](n, S["read_pending"](n)))
 
+    def test_the_window_lists_a_decision_for_an_unmounted_compressed_install(self):
+        G = self.G; h = G["HOME"]; old = f"{h}/Downloads/Crash"; self._gui_origin("game", old); os.unlink(old)
+        new = f"{h}/Apps/game/AppRun"; img = f"{h}/Apps/.images/game.sqfs"
+        os.makedirs(f"{h}/Apps/.images"); os.makedirs(G["INSTALLED"], exist_ok=True)
+        with open(img, "wb") as f: f.write(b"hsqs")
+        with open(f"{G['INSTALLED']}/game", "w") as f: f.write(f"{new}\n1:2\nimage={img}\n")
+        self._gui_pending("game", old, new, "c")
+        self.assertEqual(list(G["pending_decisions"]()), ["game"])
+        os.unlink(img); self.assertEqual(G["pending_decisions"](), {})
+
     def test_a_row_says_where_the_program_comes_from(self):
         G = self.G; h = G["HOME"]; G["program_running"] = lambda n: False
         self.assertEqual(G["row_subtitle"]("nothing"), "Uses the default settings")                       # never ran through sbx: nothing to say
@@ -4525,6 +5012,24 @@ class Gui(unittest.TestCase):
             self.assertIn("not in your PATH", G["start_command"]("g-diffuser")[1])                                 # file gone: nothing to start
         self.assertIsNone(G["installed_launcher"]("../x"))
 
+    def test_the_window_starts_a_compressed_install_that_is_not_mounted_now(self):
+        G = self.G; h = G["HOME"]; cli = G["sbx_cmd"](); launcher = f"{h}/Apps/foo/AppRun"; img = f"{h}/Apps/.images/foo.sqfs"
+        os.makedirs(f"{h}/Apps/foo"); os.makedirs(f"{h}/Apps/.images"); os.makedirs(G["INSTALLED"])
+        with open(img, "wb") as f: f.write(b"hsqs")
+        with open(f"{G['INSTALLED']}/foo", "w") as f: f.write(f"{launcher}\n1:2\nimage={img}\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{h}/bin"}):
+            self.assertEqual(G["start_command"]("foo"), ([cli, "--name=foo", launcher], None), "sbx mounts the image when it starts")
+            os.unlink(img); self.assertIn("not in your PATH", G["start_command"]("foo")[1])
+
+    def test_an_unmounted_compressed_install_is_not_shown_as_missing(self):
+        G = self.G; h = G["HOME"]; launcher = f"{h}/Apps/foo/AppRun"; img = f"{h}/Apps/.images/foo.sqfs"
+        os.makedirs(f"{h}/Apps/.images"); os.makedirs(G["INSTALLED"])
+        with open(img, "wb") as f: f.write(b"hsqs")
+        with open(f"{G['INSTALLED']}/foo", "w") as f: f.write(f"{launcher}\n1:2\nimage={img}\n")
+        with mock.patch.dict(G, {"read_origin": lambda n: (launcher, None, None)}):
+            self.assertFalse(G["origin_source"]("foo")["missing"])
+            os.unlink(img); self.assertTrue(G["origin_source"]("foo")["missing"])
+
     def test_the_window_shows_two_programs_that_share_a_name_and_starts_either(self):
         G = self.G; h = G["HOME"]; cli = G["sbx_cmd"]()
         launcher = f"{h}/Apps/firefox/firefox"; os.makedirs(os.path.dirname(launcher)); os.makedirs(G["INSTALLED"])
@@ -4599,6 +5104,64 @@ class Gui(unittest.TestCase):
         with mock.patch.object(G["subprocess"], "run", side_effect=OSError("no sbx")):
             G["Win"].decide_pending(win, "game", True)
         win.alert.assert_called_once(); win.nav.replace.assert_not_called()
+
+    def test_launch_asks_the_decision_in_the_window_instead_of_showing_the_error(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock(); timers = []
+        def launch(name, rc):
+            win.reset_mock(); timers.clear(); proc = mock.MagicMock(); proc.poll.return_value = rc
+            with mock.patch.dict(G, {"start_command": lambda n: (["/usr/bin/sbx", n], None)}), \
+                 mock.patch.object(G["shutil"], "which", lambda n: None), \
+                 mock.patch.object(G["subprocess"], "Popen", return_value=proc) as popen, \
+                 mock.patch.object(G["GLib"], "timeout_add", lambda ms, fn: timers.append(fn)):
+                G["Win"].run_program(win, name)
+            self.assertEqual(popen.call_args.kwargs["env"]["SBX_FROM_GUI"], "1")
+        launch("ff", 0)                                                           # systemd-run exits 0 whatever sbx does
+        self.assertIs(timers[0](), True); win.ask_pending.assert_not_called()       # the decision is older than this start: keep looking
+        later = time.time() + 5; os.utime(f"{G['CONF']}/pending/ff", (later, later))      # sbx held it again after the start
+        self.assertFalse(timers[0]()); win.ask_pending.assert_called_once_with("ff"); win.alert.assert_not_called()
+        launch("nothing waits", 1); self.assertFalse(timers[0]())
+        win.ask_pending.assert_not_called(); win.alert.assert_called_once()
+        launch("nothing waits", 0); self.assertIs(timers[0](), True)
+        win.alert.assert_not_called()
+
+    def test_launch_asks_at_once_when_a_missing_file_leaves_nothing_to_start(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock()
+        with mock.patch.object(G["subprocess"], "Popen") as popen:
+            G["Win"].run_program(win, "game")
+        win.ask_pending.assert_called_once_with("game"); popen.assert_not_called()
+
+    def test_launch_through_systemd_run_passes_the_window_marker(self):
+        G = self.G; cmds = []; proc = mock.MagicMock(); proc.poll.return_value = 0
+        with mock.patch.dict(G, {"start_command": lambda n: (["/usr/bin/sbx", n], None)}), \
+             mock.patch.object(G["shutil"], "which", lambda n: "/usr/bin/systemd-run"), \
+             mock.patch.object(G["subprocess"], "Popen", lambda cmd, **kw: cmds.append(cmd) or proc):
+            G["Win"].run_program(mock.MagicMock(), "app")
+        self.assertIn("--setenv=SBX_FROM_GUI=1", cmds[0])
+
+    def test_the_question_after_launch_starts_the_program_once_accepted(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock(); adw = G["Adw"]
+        dialog = adw.AlertDialog.return_value; adw.AlertDialog.reset_mock()
+        G["Win"].ask_pending(win, "nothing waits"); adw.AlertDialog.assert_not_called()
+        G["Win"].ask_pending(win, "game")
+        self.assertIn("~/Downloads/Crash", adw.AlertDialog.call_args.kwargs["body"])
+        dialog.set_default_response.assert_called_with("accept")
+        G["Win"].ask_pending(win, "ff"); dialog.set_default_response.assert_called_with("later")                     # rule d: never the default
+        done = dialog.choose.call_args[0][2]; dialog.choose_finish.return_value = "accept"
+        done(dialog, None); win.decide_pending.assert_called_once_with("ff", True, start=True)
+        dialog.choose_finish.return_value = "dismiss"; done(dialog, None); win.decide_pending.assert_called_with("ff", False, start=True)
+        win.reset_mock(); dialog.choose_finish.return_value = "later"; done(dialog, None)
+        win.decide_pending.assert_not_called(); win.fill_apps.assert_called_once()
+
+    def test_accepting_after_launch_starts_it_without_asking_to_start_again(self):
+        G = self.G; win = mock.MagicMock(); done = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.object(G["subprocess"], "run", return_value=done):
+            G["Win"].decide_pending(win, "game", True, start=True)
+            win.run_program.assert_called_once_with("game")
+            win.reset_mock(); G["Win"].decide_pending(win, "game", False, start=True); win.run_program.assert_not_called()
+        failed = types.SimpleNamespace(returncode=1, stdout="", stderr="no\n")
+        with mock.patch.object(G["subprocess"], "run", return_value=failed):
+            win.reset_mock(); G["Win"].decide_pending(win, "game", True, start=True)
+        win.run_program.assert_not_called(); win.alert.assert_called_once()
 
     def test_the_decision_made_through_the_cli_clears_the_banner(self):
         G, S = self.G, self.S; self._gui_waiting()
@@ -4695,7 +5258,7 @@ class Gui(unittest.TestCase):
         self.assertEqual(G["read_lines"]("app"), ["# mine", "net=1", "whitelist=~/A", "read_only=~/Z"])
         self.assertEqual(G["shared_items"]("app"), [("whitelist", "~/A"), ("read_only", "~/Z")])
 
-    def test_the_folder_sbx_install_shared_has_a_note_and_asks_before_it_is_removed_but_is_not_locked(self):
+    def test_the_folder_sbx_install_shared_has_a_note_and_cannot_be_removed(self):
         G = self.G; gtk = G["Gtk"]; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True); os.makedirs(G["INSTALLED"], exist_ok=True)
         with open(f"{G['INSTALLED']}/app", "w") as f: f.write(f"{G['HOME']}/Apps/app/run\n")
         with open(f"{G['APPS']}/app.conf", "w") as f: f.write(f"read_only=~/Apps/app\nwhitelist=~/Apps/other\nread_only={G['HOME']}/Apps/app/\nread_only=~/Apps/application\n")
@@ -4705,23 +5268,32 @@ class Gui(unittest.TestCase):
         adw.ActionRow.reset_mock(); win = mock.MagicMock()
         G["Win"].folders_group(win, "app")
         subs = [(c.kwargs["title"], c.kwargs.get("subtitle")) for c in adw.ActionRow.call_args_list]
-        note = "Added by sbx install: the program’s own files. Remove only if it still starts."
+        note = "Added by sbx install: the program needs it to start."
         self.assertEqual(subs, [("~/Apps/app", note), ("~/Apps/other", None), (f"{G['HOME']}/Apps/app/", note), ("~/Apps/application", None)])
         trash = [b for b in btns if b.kw.get("icon_name") == "user-trash-symbolic"]
-        self.assertEqual(len(trash), 4)                                                              # nothing is locked: every row can be removed
-        trash[1].connect.call_args[0][1](None); win.ask.assert_not_called()                           # another folder: removed at once
+        self.assertEqual(len(trash), 2)                                                              # its own folder has no trash button
+        trash[0].connect.call_args[0][1](None); win.ask.assert_not_called()
         self.assertEqual(G["parse"]("app")[1]["whitelist"], [])
-        trash[0].connect.call_args[0][1](None)                                                        # its own folder: asks first, nothing is removed yet
-        win.ask.assert_called_once(); self.assertIn("may not start", win.ask.call_args[0][1])
-        self.assertIn("~/Apps/app", G["parse"]("app")[1]["read_only"])
-        win.ask.call_args[0][3]()                                                                     # confirmed
-        self.assertNotIn("~/Apps/app", G["parse"]("app")[1]["read_only"])
-        G["Adw"].Toast.return_value.connect.call_args[0][1]()                                         # Undo
-        self.assertEqual(G["parse"]("app")[1]["read_only"][0], "~/Apps/app")
         os.unlink(f"{G['INSTALLED']}/app")                                                           # not made by sbx install: no note
         adw.ActionRow.reset_mock(); G["Win"].folders_group(win, "app")
         self.assertTrue(all(c.kwargs.get("subtitle") is None for c in adw.ActionRow.call_args_list))
         self.assertFalse(G["is_installed_folder"](None, "~/Apps/app")); self.assertFalse(G["is_installed_folder"]("../x", "~/Apps/x"))
+
+    def test_the_appdir_sbx_install_set_cannot_be_edited_removed_or_replaced(self):
+        G = self.G; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True); os.makedirs(G["INSTALLED"], exist_ok=True)
+        with open(f"{G['INSTALLED']}/app", "w") as f: f.write("x\n")
+        line = f"setenv=APPDIR={G['HOME']}/Apps/app"
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write(line + "\n")
+        adw.ActionRow.reset_mock(); adw.EntryRow.reset_mock(); win = mock.MagicMock()
+        G["Win"].env_group(win, "app")
+        self.assertEqual(adw.ActionRow.call_args.kwargs["title"], line[len("setenv="):])
+        self.assertEqual(adw.EntryRow.call_count, 1)                                                 # only the row that adds
+        row = adw.EntryRow.return_value
+        for text in ("APPDIR=/elsewhere", "APPDIR"):
+            row.get_text.return_value = text
+            row.connect.call_args[0][1](row)
+        self.assertEqual(win.alert.call_count, 2)
+        self.assertEqual(G["read_lines"]("app"), [line])
 
     def test_forgetting_a_program_made_by_sbx_install_uninstalls_it_first(self):
         G = self.G; win = mock.MagicMock(); run = G["subprocess"]
@@ -4815,6 +5387,26 @@ class Gui(unittest.TestCase):
         row.get_selected.return_value = [v for v, _ in G["PRESET_CHOICES"]].index("balanced")
         changed()
         with open(f"{G['APPS']}/app.conf") as f: self.assertEqual(f.read(), "limits=balanced\n")
+
+    def test_the_gtk_file_dialog_row_writes_gtk_portal_and_undo_drops_it(self):
+        G = self.G; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True)
+        conf = f"{G['APPS']}/app.conf"
+        with open(f"{G['CONF']}/default.conf", "w") as f: f.write("gtk_portal=0\n")
+        btn = G["Gtk"].Button.return_value
+        row = G["Win"].gtk_row(mock.MagicMock(), "app", [])
+        values = [v for v, _ in G["GTK_CHOICES"]]
+        self.assertEqual(row.set_selected.call_args[0][0], values.index("0"))
+        self.assertFalse(os.path.exists(conf))
+        selected = row.connect.call_args[0][1]
+        for pick, want in (("auto", "gtk_portal=auto\n"), ("1", "gtk_portal=1\n"), ("0", "")):
+            row.get_selected.return_value = values.index(pick); selected()
+            with open(conf) as f: self.assertEqual(f.read(), want, pick)
+        row.get_selected.return_value = values.index("1"); selected()
+        btn.connect.call_args[0][1](None)
+        with open(conf) as f: self.assertEqual(f.read(), "")
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write("portals=0\n")
+        G["Win"].gtk_row(mock.MagicMock(), "app", [])
+        self.assertFalse(adw.ComboRow.return_value.set_sensitive.call_args[0][0])
 
     def test_a_choice_row_writes_nothing_when_the_default_already_says_it(self):
         G = self.G; os.makedirs(G["APPS"], exist_ok=True); choice = G["text_choice"]
@@ -5861,6 +6453,16 @@ class Isolation(unittest.TestCase):
             if marker.split()[1] in line: alive.append(p)
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
+    def processes_with(self, text):
+        found = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit(): continue
+            try:
+                with open(f"/proc/{p}/cmdline", "rb") as f: line = f.read().decode(errors="replace")
+            except OSError: continue                                  # it ended between the listing and the read
+            if text in line: found.append(p)
+        return found
+
     def test_leftovers_that_are_still_running_get_a_sigterm_to_save_before_the_sigkill(self):
         linger = load_sbx()["LINGER_GRACE"]
         saver = "trap 'echo saved > \"$HOME/saved\"; exit 0' TERM; sleep 61.5 & wait"        # saves only on SIGTERM
@@ -5870,7 +6472,7 @@ class Isolation(unittest.TestCase):
         took, home = self.leftover("deaf", "trap '' TERM; sleep 61.7", "--linger=5")  # needs the SIGKILL
         stop = load_sbx()["STOP_GRACE"]
         self.assertGreaterEqual(took, linger + stop - 0.5); self.assertLess(took, linger + stop + 5)
-        alive = [p for p in os.listdir("/proc") if p.isdigit() and "61.7" in open(f"/proc/{p}/cmdline", "rb").read().decode(errors="replace")]
+        alive = self.processes_with("61.7")
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
     def test_leftovers_get_their_sigterm_to_save_under_a_private_network_too(self):
@@ -5892,7 +6494,7 @@ class Isolation(unittest.TestCase):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.5); t = time.time(); p.send_signal(signal.SIGTERM); p.wait(timeout=20)
         self.assertLess(time.time() - t, load_sbx()["LINGER_GRACE"] + 1)
-        alive = [x for x in os.listdir("/proc") if x.isdigit() and "61.9" in open(f"/proc/{x}/cmdline", "rb").read().decode(errors="replace")]
+        alive = self.processes_with("61.9")
         self.assertEqual(alive, [], "the sandbox outlived sbx")
 
     def test_a_program_that_leaves_nothing_behind_does_not_wait(self):

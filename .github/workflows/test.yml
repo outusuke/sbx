@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install bubblewrap and helpers
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap passt xdg-dbus-proxy wayland-protocols linux-libc-dev
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap passt xdg-dbus-proxy squashfs-tools squashfuse fuse3 wayland-protocols linux-libc-dev
       - run: python3 -m pip install pyflakes
       - name: Allow unprivileged user namespaces (Ubuntu 24.04 restricts them with AppArmor)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

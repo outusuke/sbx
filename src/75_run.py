@@ -98,6 +98,14 @@ def tee_stderr(fd, name, x11_seen=None, out=None):
 
 
 def run(prog, args, opts):
+    name = None if os.environ.get("SBX_ACTIVE") or os.geteuid() == 0 else compressed_name(prog)
+    held = mount_image(name) if name else None
+    try: run_program(prog, args, opts)
+    finally:
+        if held: release_image(name, held)
+
+
+def run_program(prog, args, opts):
     if os.geteuid() == 0: die("refusing to run as root")
     if os.environ.get("SBX_ACTIVE"): die("already inside an sbx sandbox")
     LOG_NAME[0] = clean(opts.get("name") or os.path.basename(prog))      # same name build() will use; from here on warnings and errors are logged too
