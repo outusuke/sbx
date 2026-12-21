@@ -327,6 +327,12 @@ def pending_decisions():
     return {n: p for n in names if NAME_RE.match(n) and (p := read_pending(n)) and not pending_stale(n, p)}
 
 
+def pending_since(name, t):
+    """True when a decision for NAME is waiting that was written at or after time T."""
+    try: return os.stat(f"{CONF}/pending/{name}").st_mtime >= t and name in pending_decisions()
+    except OSError: return False
+
+
 def pending_text(scope, p):
     """What the decision P is about, for the page and for the question after Launch."""
     if p["rule"] == "d":

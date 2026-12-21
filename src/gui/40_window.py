@@ -1386,14 +1386,16 @@ class Win(Adw.ApplicationWindow):
             err.close()
             return self.alert("Couldn't start sbx", str(e))
         self.toasts.add_toast(Adw.Toast(title=f"Starting {name}…"))
+        began = time.time()
 
         def check():
             rc = p.poll()
-            if rc not in (None, 0) and name in pending_decisions():
+            if pending_since(name, began):                                    # systemd-run exits 0 even when sbx stops the program
                 self.ask_pending(name)
             elif rc not in (None, 0):
                 err.seek(0)
                 self.alert(f"{name} stopped with an error", err.read(4096).decode(errors="replace")[-700:] or f"Exit code {rc}")
+            elif time.time() - began < 10: return True                       # hashing a big file can take a while
             err.close()
             return False
         GLib.timeout_add(2000, check)

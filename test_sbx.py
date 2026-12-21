@@ -5084,17 +5084,22 @@ class Gui(unittest.TestCase):
 
     def test_launch_asks_the_decision_in_the_window_instead_of_showing_the_error(self):
         G = self.G; self._gui_waiting(); win = mock.MagicMock(); timers = []
-        proc = mock.MagicMock(); proc.poll.return_value = 1
-        for name, asked in (("game", True), ("nothing waits", False)):
-            win.reset_mock(); timers.clear()
+        def launch(name, rc):
+            win.reset_mock(); timers.clear(); proc = mock.MagicMock(); proc.poll.return_value = rc
             with mock.patch.dict(G, {"start_command": lambda n: (["/usr/bin/sbx", n], None)}), \
                  mock.patch.object(G["shutil"], "which", lambda n: None), \
                  mock.patch.object(G["subprocess"], "Popen", return_value=proc) as popen, \
                  mock.patch.object(G["GLib"], "timeout_add", lambda ms, fn: timers.append(fn)):
                 G["Win"].run_program(win, name)
             self.assertEqual(popen.call_args.kwargs["env"]["SBX_FROM_GUI"], "1")
-            timers[0]()
-            self.assertEqual(win.ask_pending.called, asked); self.assertEqual(win.alert.called, not asked)
+        launch("game", 0)                                                           # systemd-run exits 0 whatever sbx does
+        self.assertIs(timers[0](), True); win.ask_pending.assert_not_called()       # the decision is older than this start: keep looking
+        later = time.time() + 5; os.utime(f"{G['CONF']}/pending/game", (later, later))      # sbx held it again after the start
+        self.assertFalse(timers[0]()); win.ask_pending.assert_called_once_with("game"); win.alert.assert_not_called()
+        launch("nothing waits", 1); self.assertFalse(timers[0]())
+        win.ask_pending.assert_not_called(); win.alert.assert_called_once()
+        launch("nothing waits", 0); self.assertIs(timers[0](), True)
+        win.alert.assert_not_called()
 
     def test_launch_through_systemd_run_passes_the_window_marker(self):
         G = self.G; cmds = []; proc = mock.MagicMock(); proc.poll.return_value = 0
