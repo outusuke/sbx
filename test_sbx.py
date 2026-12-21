@@ -2422,8 +2422,42 @@ class Units(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()): S["cmd_desktop"](["--remove", "firefox"])
         self.assertTrue(os.path.exists(f"{h}/.local/share/applications/org.other.firefox.desktop"))
 
+    def test_a_package_that_has_the_menu_entries_makes_the_install_commands_do_nothing(self):
+        S, h = self.S, self.home
+        pkg = f"{h}/pkg"; os.makedirs(pkg)
+        for n in ("org.sbx.Gui.desktop", "sbx-install.desktop"): open(f"{pkg}/{n}", "w").write("[Desktop Entry]\n")
+        S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
+        mine = f"{h}/.local/share/applications"
+        self.write(".local/share/applications/org.sbx.Gui.desktop", "old"); self.write(".local/share/applications/sbx-install.desktop", "X-Sbx-Installer=true\n")
+        with mock.patch.object(S["subprocess"], "run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+            S["cmd_menu"](True); S["cmd_installer"](True)
+        run.assert_not_called()                                                                              # sbx-gui is not asked to write its own copy
+        self.assertFalse(os.path.exists(f"{mine}/org.sbx.Gui.desktop") or os.path.exists(f"{mine}/sbx-install.desktop"))
+        self.assertEqual(out.getvalue().count("the package put it there"), 2)
+        self.write(".local/share/applications/sbx-install.desktop", "not ours")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_installer"](True)
+        self.assertTrue(os.path.exists(f"{mine}/sbx-install.desktop"), "a file sbx didn't write stays")
+
+    def test_doctor_notes_a_second_copy_of_sbx_and_launchers_that_hide_the_packaged_ones(self):
+        S, h = self.S, self.home
+        a, b = f"{h}/local", f"{h}/usr"; os.makedirs(a); os.makedirs(b)
+        notes = lambda: S["install_notes"]((a, b))
+        self.assertEqual(notes(), [])
+        open(f"{b}/sbx", "w").write("package"); self.assertEqual(notes(), [], "one copy is fine")
+        open(f"{a}/sbx", "w").write("by hand")
+        (level, text, hint), = notes()
+        self.assertEqual(level, "WARN"); self.assertIn(f"{a}/sbx", text); self.assertIn(f"sudo rm {a}/sbx {a}/sbx-gui", hint)
+        os.unlink(f"{a}/sbx"); os.symlink(f"{b}/sbx", f"{a}/sbx"); self.assertEqual(notes(), [], "a link to the same file is one copy")
+        pkg = f"{h}/pkg"; os.makedirs(pkg); open(f"{pkg}/sbx-install.desktop", "w").write("packaged")
+        S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
+        self.write(".local/share/applications/sbx-install.desktop", "packaged"); self.assertEqual(notes(), [])
+        self.write(".local/share/applications/sbx-install.desktop", "pointing at /usr/local/bin")
+        (level, text, hint), = [n for n in notes() if "Install in sbx" in n[1]]
+        self.assertIn("sbx desktop --remove-installer", hint)
+
     def test_menu_commands(self):
         S, h = self.S, self.home
+        S["PACKAGED_APPS"] = f"{h}/no-package"                                                              # a package on this computer must not change the test
         desk = f"{h}/.local/share/applications/org.sbx.Gui.desktop"; icon = f"{h}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"
         out = io.StringIO()
         with contextlib.redirect_stdout(out): S["cmd_menu"](False)
@@ -3977,6 +4011,8 @@ class Hostile(unittest.TestCase):
         self.assertIn("MimeType=" + ";".join(S["INSTALLER_MIMES"]) + ";\n", inst)       # a new type there means a new line in the file
         self.assertIn("X-Sbx-Installer=true", inst)
         with open(f"{HERE}/packaging/nfpm.yaml") as f: spec = f.read()
+        self.assertIn("postinstall: packaging/postinstall.sh", spec)
+        self.assertEqual(subprocess.run(["sh", "-n", f"{HERE}/packaging/postinstall.sh"]).returncode, 0)
         for dst in ("/usr/share/applications/org.sbx.Gui.desktop", "/usr/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg", "/usr/share/applications/sbx-install.desktop"):
             self.assertIn(dst, spec)
 

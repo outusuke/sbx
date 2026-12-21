@@ -105,8 +105,11 @@ def appimage_handler_on():
         return False
 
 
+PACKAGED_MENU = "/usr/share/applications/org.sbx.Gui.desktop"
+
+
 def menu_entry_exists():
-    return os.path.isfile(MENU_DESKTOP)
+    return os.path.isfile(MENU_DESKTOP) or os.path.isfile(PACKAGED_MENU)
 
 
 def menu_exec():

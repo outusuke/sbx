@@ -3271,6 +3271,21 @@ def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):
     return add_settings_action("\n".join(out) + "\n", name), notes
 
 
+PACKAGED_APPS = "/usr/share/applications"
+
+
+def packaged_entry(name):
+    """The launcher a package installed under /usr/share/applications (root-owned, nobody else can write it), or None."""
+    p = f"{PACKAGED_APPS}/{name}"
+    try: st = os.stat(p)
+    except OSError: return None
+    return p if st.st_uid == 0 and not st.st_mode & 0o022 else None
+
+
+def refresh_desktop_database():
+    if shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", f"{HOME}/.local/share/applications"], stderr=subprocess.DEVNULL)
+
+
 def cmd_menu(install):
     """sbx desktop --install-menu: put sbx-gui in the app menu. The launcher is written by the installed sbx-gui itself, and only
     a root-owned copy counts (see menu_exec in sbx-gui), so nothing you can write to is ever started from the menu."""
@@ -3281,6 +3296,13 @@ def cmd_menu(install):
             except OSError: pass
         if gone and shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", f"{HOME}/.local/share/applications"], stderr=subprocess.DEVNULL)
         print("removed sbx from the app menu" if gone else "nothing to remove")
+        return
+    if packaged_entry("org.sbx.Gui.desktop"):
+        for p in (f"{HOME}/.local/share/applications/org.sbx.Gui.desktop", f"{HOME}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"):
+            try: os.unlink(p)                                              # your own copy would hide the packaged one
+            except OSError: pass
+        refresh_desktop_database()
+        print("sbx is already in the app menu: the package put it there")
         return
     for d in ("/usr/local/bin", "/usr/bin"):
         try: st = os.stat(d + "/sbx-gui")
@@ -3700,6 +3722,13 @@ INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-tar", "a
 def cmd_installer(install):
     """sbx desktop --install-installer: add "Install in sbx" to the file manager's Open With for folders and archives (it runs sbx install --notify)."""
     dest = f"{HOME}/.local/share/applications/{INSTALLER_ID}"
+    if install and packaged_entry(INSTALLER_ID):
+        try:
+            with open(dest) as f: ours = "X-Sbx-Installer=true" in f.read()
+            if ours: os.unlink(dest); refresh_desktop_database()
+        except OSError: pass
+        print("\"Install in sbx\" is already under Open With: the package put it there")
+        return
     if install:
         me = shutil.which("sbx") or os.path.realpath(sys.argv[0])
         q = f'"{me}"' if " " in me else me
@@ -3720,6 +3749,25 @@ def cmd_installer(install):
         os.unlink(dest)
         if shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", os.path.dirname(dest)], stderr=subprocess.DEVNULL)
     print("removed \"Install in sbx\"" if ours is not None else "nothing to remove")
+
+
+def install_notes(bin_dirs=("/usr/local/bin", "/usr/bin")):
+    """Rows for sbx doctor: a hand-installed copy of sbx next to the packaged one, and your own launchers hiding the packaged ones."""
+    out = []
+    copies = [f"{d}/sbx" for d in bin_dirs if os.path.isfile(f"{d}/sbx")]
+    if len(copies) == 2 and os.path.realpath(copies[0]) != os.path.realpath(copies[1]):
+        out.append(("WARN", f"two copies of sbx: {copies[0]} and {copies[1]}; the one earlier in PATH runs",
+                    "remove the hand-installed one (and its man page and completions under /usr/local/share): sudo rm "
+                    + " ".join(f"{os.path.dirname(copies[0])}/{n}" for n in ("sbx", "sbx-gui", "sbx-selftest", "sbx-report"))))
+    for name, label, undo in (("org.sbx.Gui.desktop", "app-menu entry", "sbx desktop --remove-menu"),
+                              (INSTALLER_ID, "\"Install in sbx\" entry", "sbx desktop --remove-installer")):
+        mine, pkg = f"{user_launchers()}/{name}", packaged_entry(name)
+        if not pkg or not os.path.isfile(mine): continue
+        try:
+            with open(mine) as a, open(pkg) as b: same = a.read() == b.read()
+        except OSError: continue
+        if not same: out.append(("WARN", f"your {label} in {tilde(mine)} hides the packaged one", f"{undo} (the packaged one is used then)"))
+    return out
 
 
 def doctor():
@@ -3804,6 +3852,7 @@ def doctor():
     for p in [f"{CONF}/default.conf"] + sorted(glob.glob(f"{CONF}/apps/*.conf")):
         if os.path.exists(p): parse_conf(p); n += 1                  # warnings about bad lines go to stderr
     row("INFO", f"{n} settings file{'s' if n != 1 else ''} read (problems, if any, are printed above)")
+    for level, text, hint in install_notes(): row(level, text, hint)
     print("\n".join(rows))
     print()
     if bad: print(f"{bad} problem{'s' if bad != 1 else ''} to fix before sbx can run programs (see FAIL above).")

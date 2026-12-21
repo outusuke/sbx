@@ -24,7 +24,7 @@ sudo dnf install ./sbx-*.noarch.rpm
 sudo pacman -U sbx-*-any.pkg.tar.zst
 ```
 
-A package also installs the man page, the completions, the `sbx-gui` app-menu entry and "Install in sbx" (right-click a folder, archive or AppImage, Open With Other Application).
+A package also installs the man page, the completions, the `sbx-gui` app-menu entry and "Install in sbx" (right-click a folder, archive or AppImage, Open With Other Application). It needs no setup commands. If you installed by hand before, the package warns about the old copy and `sbx doctor` lists what to remove.
 
 From source:
 
