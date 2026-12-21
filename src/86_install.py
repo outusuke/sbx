@@ -478,7 +478,8 @@ def cmd_install(a):
             fuse_unmount(dest)
             # last step, so a failed install never touches the download
             if can_move(src) and filecmp.cmp(src, f"{APPS}/.images/{name}.AppImage", shallow=False):
-                os.unlink(src); print(f"moved {tilde(src)} into sbx; uninstalling puts it in the Trash")
+                try: os.unlink(src); print(f"moved {tilde(src)} into sbx; uninstalling puts it in the Trash")
+                except OSError as e: warn(f"installed, but couldn't remove {tilde(src)} ({e.strerror or e}); it stays where it is")     # e.g. someone else's file in a sticky folder
     except BaseException:                                                  # nothing half-installed stays behind
         progress(f"install of {name} failed; undoing it", final=True)
         for p in (f"{INSTALLED}/{name}", f"{user_launchers()}/{name}.desktop") + ((f"{CONF}/apps/{name}.conf",) if made_conf else ()):

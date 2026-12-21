@@ -67,7 +67,7 @@ def cmd_compressed_default(a):
     if a[0] == "off":
         try: os.unlink(COMPRESS_FLAG)
         except FileNotFoundError: pass
-        print("AppImages you install are unpacked again again."); return
+        print("AppImages you install are unpacked again."); return
     if image_tools(): die("compressed installs need: " + ", ".join(image_tools()))
     os.makedirs(CONF, exist_ok=True)
     open(COMPRESS_FLAG, "w").close()
