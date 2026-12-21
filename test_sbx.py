@@ -1322,6 +1322,19 @@ class Units(unittest.TestCase):
         with self.assertRaises(SystemExit): S["cmd_rebind"](["--dismiss", "ff"])
         self.assertFalse(self.origin("ff", evil)); self.assertEqual(S["read_pending"]("ff")["rule"], "d")      # the next run asks again
 
+    def test_a_decision_for_an_unmounted_compressed_install_still_waits(self):
+        self._origins(); S = self.S; h = self.home
+        old = self.write("Downloads/Crash", "one"); self.origin("game", old); os.unlink(old)
+        new = f"{h}/Apps/game/AppRun"; img = self.write("Apps/.images/game.sqfs", "hsqs")      # the mount is gone once sbx stops
+        os.makedirs(S["INSTALLED"], exist_ok=True)
+        with open(f"{S['INSTALLED']}/game", "w") as f: f.write(f"{new}\n1:2\nimage={img}\n")
+        S["write_pending"]("game", old, new, "c", "why")
+        self.assertEqual(S["pending_names"](), ["game"])
+        os.unlink(img); self.assertIn("is gone", S["pending_stale"]("game", S["read_pending"]("game")))
+        self.write("Apps/.images/game.sqfs", "hsqs")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_rebind"](["game"])
+        self.assertEqual(self.recorded("game")[0], new); self.assertEqual(S["pending_names"](), [])
+
     def test_a_pending_decision_goes_away_when_the_situation_does(self):
         self._origins(); S = self.S
         old = self.write("Downloads/Crash", "one"); self.origin("game", old); os.unlink(old)
@@ -4879,6 +4892,16 @@ class Gui(unittest.TestCase):
         self.assertEqual(sorted(G["pending_decisions"]()), S["pending_names"]()); self.assertEqual(S["pending_names"](), ["ff"])
         os.unlink(evil); self.assertEqual(G["pending_decisions"](), {}); self.assertEqual(S["pending_names"](), [])
         for n in ("game", "ff"): self.assertEqual(G["pending_stale"](n, G["read_pending"](n)), S["pending_stale"](n, S["read_pending"](n)))
+
+    def test_the_window_lists_a_decision_for_an_unmounted_compressed_install(self):
+        G = self.G; h = G["HOME"]; old = f"{h}/Downloads/Crash"; self._gui_origin("game", old); os.unlink(old)
+        new = f"{h}/Apps/game/AppRun"; img = f"{h}/Apps/.images/game.sqfs"
+        os.makedirs(f"{h}/Apps/.images"); os.makedirs(G["INSTALLED"], exist_ok=True)
+        with open(img, "wb") as f: f.write(b"hsqs")
+        with open(f"{G['INSTALLED']}/game", "w") as f: f.write(f"{new}\n1:2\nimage={img}\n")
+        self._gui_pending("game", old, new, "c")
+        self.assertEqual(list(G["pending_decisions"]()), ["game"])
+        os.unlink(img); self.assertEqual(G["pending_decisions"](), {})
 
     def test_a_row_says_where_the_program_comes_from(self):
         G = self.G; h = G["HOME"]; G["program_running"] = lambda n: False

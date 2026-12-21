@@ -315,7 +315,7 @@ def pending_stale(name, p):
     """Why the decision P no longer applies, or None while it does."""
     rec = read_origin(name)
     if not rec or rec[0] != p["old"]: return "what the name belongs to has changed since"
-    if not os.path.isfile(p["new"]): return f"{tilde(p['new'])} is gone"
+    if not os.path.isfile(p["new"]) and installed_launcher(name) != p["new"]: return f"{tilde(p['new'])} is gone"     # a compressed install is only mounted while it runs
     if os.path.isfile(p["old"]) != (p["rule"] == "d"): return f"{tilde(p['old'])} is back" if p["rule"] == "c" else f"{tilde(p['old'])} is gone"
     return None
 
