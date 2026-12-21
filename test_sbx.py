@@ -2428,7 +2428,7 @@ class Units(unittest.TestCase):
         for n in ("org.sbx.Gui.desktop", "sbx-install.desktop"): open(f"{pkg}/{n}", "w").write("[Desktop Entry]\n")
         S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
         mine = f"{h}/.local/share/applications"
-        self.write(".local/share/applications/org.sbx.Gui.desktop", "old"); self.write(".local/share/applications/sbx-install.desktop", "X-Sbx-Installer=true\n")
+        self.write(".local/share/applications/org.sbx.Gui.desktop", "[Desktop Entry]\nExec=/usr/local/bin/sbx-gui\n"); self.write(".local/share/applications/sbx-install.desktop", "X-Sbx-Installer=true\n")
         with mock.patch.object(S["subprocess"], "run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
             S["cmd_menu"](True); S["cmd_installer"](True)
         run.assert_not_called()                                                                              # sbx-gui is not asked to write its own copy
@@ -2437,6 +2437,9 @@ class Units(unittest.TestCase):
         self.write(".local/share/applications/sbx-install.desktop", "not ours")
         with contextlib.redirect_stdout(io.StringIO()): S["cmd_installer"](True)
         self.assertTrue(os.path.exists(f"{mine}/sbx-install.desktop"), "a file sbx didn't write stays")
+        self.write(".local/share/applications/org.sbx.Gui.desktop", "[Desktop Entry]\nExec=/opt/other/app\n")
+        with contextlib.redirect_stdout(io.StringIO()): S["cmd_menu"](True)
+        self.assertTrue(os.path.exists(f"{mine}/org.sbx.Gui.desktop"), "a launcher that doesn't start sbx-gui stays")
 
     def test_doctor_notes_a_second_copy_of_sbx_and_launchers_that_hide_the_packaged_ones(self):
         S, h = self.S, self.home

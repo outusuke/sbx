@@ -3298,10 +3298,15 @@ def cmd_menu(install):
         print("removed sbx from the app menu" if gone else "nothing to remove")
         return
     if packaged_entry("org.sbx.Gui.desktop"):
-        for p in (f"{HOME}/.local/share/applications/org.sbx.Gui.desktop", f"{HOME}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"):
-            try: os.unlink(p)                                              # your own copy would hide the packaged one
-            except OSError: pass
-        refresh_desktop_database()
+        mine = f"{HOME}/.local/share/applications/org.sbx.Gui.desktop"
+        try:
+            with open(mine, errors="replace") as f: ours = any(exec_program(l[5:].strip()) == "sbx-gui" for l in f if l.startswith("Exec="))
+            if ours:                                                       # your own copy would hide the packaged one
+                for p in (mine, f"{HOME}/.local/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg"):
+                    try: os.unlink(p)
+                    except OSError: pass
+                refresh_desktop_database()
+        except OSError: pass
         print("sbx is already in the app menu: the package put it there")
         return
     for d in ("/usr/local/bin", "/usr/bin"):

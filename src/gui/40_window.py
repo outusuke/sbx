@@ -85,16 +85,13 @@ class Win(Adw.ApplicationWindow):
     def main_page(self):
         page = Adw.PreferencesPage()
         mg = Adw.PreferencesGroup()
-        menu = Adw.SwitchRow(title="Show sbx in the app menu", subtitle="Adds a launcher for this window to your application menu.")
-        menu.set_active(menu_entry_exists())
+        packaged = os.path.isfile(PACKAGED_MENU)
+        menu = Adw.SwitchRow(title="Show sbx in the app menu", subtitle="Added by the sbx package; uninstall the package to remove it." if packaged else "Adds a launcher for this window to your application menu.")
+        menu.set_active(menu_entry_exists()); menu.set_sensitive(not packaged)
 
         def on_menu(r, _p):
             try:
                 set_menu_entry(r.get_active())
-                if not r.get_active() and menu_entry_exists():
-                    self.toasts.add_toast(Adw.Toast(title="The sbx package adds this entry; uninstall the package to remove it"))
-                    menu.handler_block_by_func(on_menu); menu.set_active(True); menu.handler_unblock_by_func(on_menu)
-                    return
                 self.toasts.add_toast(Adw.Toast(title="Added to the app menu" if r.get_active() else "Removed from the app menu"))
             except (OSError, subprocess.SubprocessError) as e:
                 self.toasts.add_toast(Adw.Toast(title=f"Could not change it: {getattr(e, 'strerror', None) or e}"))
