@@ -150,26 +150,10 @@ def should_ask(a, name):
                 and not os.path.isdir(f"{APPS}/{name}") and not os.path.exists(f"{ASK_SKIP}/{name}"))
 
 
-def ask_in_window(name):
-    """The question in sbx-gui's own window: 'install', 'once', 'always', 'cancel', or None when it can't be shown. Only a root-owned
-    sbx-gui is started, as for the app-menu entry, so nothing you can write to runs here."""
-    for d in ("/usr/local/bin", "/usr/bin"):
-        path = d + "/sbx-gui"
-        try: st = os.stat(path)
-        except OSError: continue
-        if st.st_uid != 0 or st.st_mode & 0o022: continue
-        try: r = subprocess.run([path, "--ask-appimage", name], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
-        except subprocess.TimeoutExpired: return "cancel"
-        except OSError: return None
-        got = r.stdout.strip()
-        return got if r.returncode == 0 and got in ("install", "once", "always", "cancel") else None
-    return None
-
-
 def ask_install_or_once(name):
     """'install', 'once', 'always' (once, and never ask about this app again) or None (cancelled). Without sbx-gui it uses zenity or
     kdialog, and with neither it runs once."""
-    got = ask_in_window(name)
+    got = ask_in_window(["--ask-appimage", name], ("install", "once", "always", "cancel"))
     if got: return None if got == "cancel" else got
     q = f"Open {name} in sbx.\nRun once starts it from a temporary copy that is deleted afterwards. Install keeps it in ~/Apps and adds it to your app menu."
     try:

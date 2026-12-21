@@ -146,13 +146,26 @@ def conf_shares(conf, folder):
     return False
 
 
+def ask_in_window(args, answers):
+    """One of ANSWERS from sbx-gui's question window, or None when it can't be shown. Only a root-owned sbx-gui is started."""
+    gui = root_owned_gui()
+    if not gui: return None
+    try: r = subprocess.run([gui, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    except subprocess.TimeoutExpired: return "cancel"
+    except OSError: return None
+    got = r.stdout.strip()
+    return got if r.returncode == 0 and got in answers else None
+
+
 def ask_about_conf(name, conf, dest):
     """The settings file of NAME is left from an earlier install and doesn't share DEST. Ask: 'add' its folder line, start 'fresh', or None
-    (don't install). On a terminal it asks there; from the file manager it uses zenity or kdialog; with neither it adds the line (nothing is lost)."""
+    (don't install). On a terminal it asks there; from the file manager it uses sbx-gui, zenity or kdialog; with none it adds the line (nothing is lost)."""
     q = f"Old settings for {name} don't share {tilde(dest)}."
     if sys.stdin.isatty() and sys.stderr.isatty():
         a = input(f"{q}\n  [a] add it, keep your other settings   [f] fresh settings   [n] don't install\nChoice [A/f/n] ").strip().lower()
         return "fresh" if a.startswith("f") else None if a.startswith("n") else "add"
+    got = ask_in_window(["--ask", f"Keep {name} settings?", "Add it", q + "\nAdd it?"], ("ok", "cancel"))
+    if got: return "add" if got == "ok" else None
     for cmd in (["zenity", "--question", "--title=sbx", "--text=" + q + "\nAdd it?", "--ok-label=Add it", "--cancel-label=Cancel"],
                 ["kdialog", "--yesno", q + "\nAdd it?", "--title", "sbx", "--yes-label", "Add it", "--no-label", "Cancel"]):
         if shutil.which(cmd[0]):
@@ -162,8 +175,10 @@ def ask_about_conf(name, conf, dest):
 
 
 def ask_without_terminal(q, title, ok):
-    """A yes/no question where there is no terminal (the file manager's Install in sbx): zenity, kdialog, or a notification with a button
-    (notify-send --action). True = yes, False = no or closed, None = nothing here can ask."""
+    """A yes/no question where there is no terminal (the file manager's Install in sbx): sbx-gui, zenity, kdialog, or a notification with a
+    button (notify-send --action). True = yes, False = no or closed, None = nothing here can ask."""
+    got = ask_in_window(["--ask", title, ok, q], ("ok", "cancel"))
+    if got: return got == "ok"
     for cmd in (["zenity", "--question", "--title=" + title, "--width=420", "--text=" + q, "--ok-label=" + ok, "--cancel-label=Cancel"],
                 ["kdialog", "--yesno", q, "--title", title, "--yes-label", ok, "--no-label", "Cancel"]):
         if shutil.which(cmd[0]):

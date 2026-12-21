@@ -45,8 +45,16 @@ if __name__ == "__main__":
             except (OSError, subprocess.SubprocessError) as e: sys.exit(f"sbx-gui: {getattr(e, 'strerror', None) or e}")
             print(f"wrote {tilde(MENU_DESKTOP)}" if on else "removed sbx from the app menu")
             sys.exit(0)
-    if sys.argv[1:2] == ["--ask-appimage"] and len(sys.argv) == 3 and NAME_RE.match(sys.argv[2]):      # no settings, just the question
-        ask = AskApp(sys.argv[2])
+    question = None                                      # no settings, just the question
+    if sys.argv[1:2] == ["--ask"] and len(sys.argv) == 5:
+        heading, ok, text = sys.argv[2:]
+        question = [heading, text, ok]
+    elif sys.argv[1:2] == ["--ask-appimage"] and len(sys.argv) == 3 and NAME_RE.match(sys.argv[2]):
+        name = sys.argv[2]
+        question = [f"Install {name}?", "It runs in the sbx sandbox. Install keeps it in ~/Apps and adds it to your app menu; "
+                    "Run once starts it from a temporary copy that is deleted afterwards.", "Install", name]
+    if question:
+        ask = AskApp(*question)
         ask.run([sys.argv[0]])
         print(ask.choice)
         sys.exit(0)
