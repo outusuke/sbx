@@ -485,7 +485,8 @@ class Win(Adw.ApplicationWindow):
         if scope is not None:
             installed = is_installed(scope)
             body = "Its settings are deleted and its private home is moved to the Trash, where you can restore it from. "
-            if installed: body += f"It was made by sbx install, so its folder ~/Apps/{scope} is moved to the Trash too, with its terminal link and app menu launcher."
+            if installed and installed_image(scope): body += "It was installed compressed: its terminal link and app menu launcher are removed, and your AppImage is kept."
+            elif installed: body += f"It was made by sbx install, so its folder ~/Apps/{scope} is moved to the Trash too, with its terminal link and app menu launcher."
             elif link_is_ours(scope) or launcher_is_ours(scope): body += "Its terminal link and the app menu entries sbx made for it are removed too; the system's original menu entries come back."
             if len(start_variants(scope)) > 1: body += f" Another program also starts under the name {scope}: it is not removed, but it loses the saved data and settings it shares with this one."
             body = body.rstrip()
@@ -563,7 +564,8 @@ class Win(Adw.ApplicationWindow):
                 un = Gtk.Button(label="Uninstall…", valign=Gtk.Align.CENTER, css_classes=["destructive-action"])
                 un.set_tooltip_text(f"Removes only this copy. The other program, the private home and the settings of {scope} stay")
                 un.connect("clicked", lambda *_: self.ask(f"Uninstall {tilde(path)}?",
-                                                          f"Its folder ~/Apps/{scope} is moved to the Trash, with its terminal link and app menu launcher. "
+                                                          ("Your AppImage is kept; its terminal link and app menu launcher are removed. " if installed_image(scope) else
+                                                           f"Its folder ~/Apps/{scope} is moved to the Trash, with its terminal link and app menu launcher. ") +
                                                           f"The other program stays, and so do the private home and settings of {scope}.",
                                                           "Uninstall", lambda: self.uninstall_only(scope)))
                 row.add_suffix(un)
@@ -1440,6 +1442,8 @@ class Win(Adw.ApplicationWindow):
         try: r = subprocess.run([sbx_cmd(), "uninstall", "--yes", "--trash", name], capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired) as e: return str(e)
         if r.returncode != 0: return (r.stderr or r.stdout).strip()[-700:] or f"Exit code {r.returncode}"
+        kept = next((l for l in str(r.stdout).splitlines() if l.startswith("kept your AppImage")), None)
+        if kept: self.toast(kept)
         return None
 
     def trash_home(self, name, row, refresh=None):

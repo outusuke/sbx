@@ -2598,7 +2598,20 @@ class Units(unittest.TestCase):
             with mock.patch.object(S["os"], "stat", lambda p, st=st: st), mock.patch.object(S["subprocess"], "run", run): self.assertIsNone(ask())
             run.assert_not_called()
 
-    def test_appimage_is_documented_and_completed(self):
+    def test_preview_mounts_a_compressed_install_and_lets_it_go(self):
+        S = load_sbx(); seen = []
+        def build(*a):
+            seen.append("build")
+            if len(seen) > 3: raise SystemExit(1)
+            return "foo", ["cmd"], {"prefix": [], "wrap": []}
+        S.update(compressed_name=lambda p: "foo", mount_image=lambda n: seen.append("mount") or "lock",
+                 release_image=lambda n, u: seen.append("release"), build=build)
+        with mock.patch.object(sys, "argv", ["sbx", "preview", "/x/Apps/foo/AppRun"]):
+            with contextlib.redirect_stdout(io.StringIO()): S["main"]()
+            self.assertEqual(seen, ["mount", "build", "release"])
+            self.assertRaises(SystemExit, S["main"])
+        self.assertEqual(seen[3:], ["mount", "build", "release"], "also when the preview fails")
+
         with open(f"{HERE}/sbx.1") as f: man = f.read()
         with open(f"{HERE}/README.md") as f: readme = f.read()
         self.assertIn("sbx appimage", man); self.assertIn("sbx appimage", readme); self.assertIn("sbx appimage", self.S["USAGE"]); self.assertIn("appimage", self.S["COMMANDS"])
@@ -3237,8 +3250,8 @@ class Install(unittest.TestCase):
         self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"
         self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
         code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err)
-        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.sqfs")); self.assertEqual(os.listdir(app), [], "not mounted when nothing runs")
-        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.read().splitlines()[2], f"image={h}/Apps/.images/foo.sqfs")
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertEqual(os.listdir(app), [], "not mounted when nothing runs")
+        with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.read().splitlines()[2], f"image={h}/Apps/.images/foo.AppImage")
         with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
         self.assertEqual(S["installed_launcher"]("foo"), f"{app}/AppRun", "an unmounted compressed install still counts as installed")
         one = S["mount_image"]("foo"); two = S["mount_image"]("foo")
@@ -3258,6 +3271,39 @@ class Install(unittest.TestCase):
             os.environ.pop("SBX_ACTIVE")
             with self.assertRaises(SystemExit) as cm: S["run"](f"{app}/AppRun", [], {})
         self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](app))
+
+    def test_uninstalling_a_compressed_install_never_deletes_the_only_copy(self):
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
+        with open(ai, "rb") as f: data = f.read()
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0]); os.unlink(ai)
+        code, out, err = self.call("cmd_uninstall", "--yes", "foo"); self.assertIsNone(code, err); self.assertIn("kept your AppImage", out)
+        with open(ai, "rb") as f: self.assertEqual(f.read(), data)
+        self.assertFalse(os.path.lexists(f"{h}/Apps/foo")); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
+
+        self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
+        with open(ai, "ab") as f: f.write(b"newer")
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
+        self.assertTrue(os.path.isfile(ai.replace(".AppImage", "-2.AppImage")), "a changed file is not overwritten")
+
+    def test_an_older_bare_squashfs_install_is_never_just_deleted(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        self.assertIsNone(self.call("cmd_install", self.appimage(), "--compressed")[0])
+        os.rename(f"{h}/Apps/.images/foo.AppImage", f"{h}/Apps/.images/foo.sqfs")
+        rec = f"{h}/.config/sbx/installed/foo"
+        with open(rec) as f: kept = f.read().splitlines()[:2]
+        with open(rec, "w") as f: f.write("\n".join(kept) + f"\nimage={h}/Apps/.images/foo.sqfs\n")
+        def trash(p): os.rename(p, f"{self.tmp}/trashed")
+        S["move_to_trash"] = trash
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0]); self.assertTrue(os.path.isfile(f"{self.tmp}/trashed"))
+
+    def test_a_failed_compressed_update_keeps_the_old_install(self):
+        self.fuse_or_skip(); h, S = self.home, self.S
+        self.assertIsNone(self.call("cmd_install", self.appimage(), "--compressed")[0])
+        S["ask_to_replace"] = lambda n, d: True
+        code, _, err = self.call("cmd_install", self.appimage("Foo-2.0-x86_64.AppImage", files={"x.txt": b"x"}))
+        self.assertEqual(code, 1); self.assertIn("no AppRun", err)
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertIsNotNone(S["installed_launcher"]("foo"))
+        self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".look")], [])
 
     def test_a_compressed_install_that_cannot_be_made_leaves_nothing_behind(self):
         self.fuse_or_skip(); h, S = self.home, self.S

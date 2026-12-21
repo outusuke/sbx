@@ -35,8 +35,8 @@ def fuse_unmount(mnt):
     return False
 
 
-def mount_squashfs(img, mnt):
-    r = subprocess.run(["squashfuse", img, mnt], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+def mount_squashfs(img, mnt, offset=0):
+    r = subprocess.run(["squashfuse", *(["-o", f"offset={offset}"] if offset else []), img, mnt], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
     if r.returncode != 0:
         why = re.sub(r"[\x00-\x1f]", " ", r.stderr).strip()[-300:]
         die(f"squashfuse couldn't mount {tilde(img)}: {why}")
@@ -63,7 +63,7 @@ def mount_image(name):
             missing = image_tools()
             if missing: die(f"{name} is a compressed install and needs: {', '.join(missing)}")
             os.makedirs(mnt, exist_ok=True)
-            mount_squashfs(img, mnt)
+            mount_squashfs(img, mnt, int(installed_value(name, "offset") or 0))     # older installs stored the bare squashfs
         users = open(f"{d}/{name}.users", "a")
         fcntl.flock(users, fcntl.LOCK_SH)
     return users
@@ -87,7 +87,7 @@ def drop_image(name):
     """Unmount NAME's image and delete it with its lock files."""
     mnt = f"{APPS}/{name}"
     if is_mounted(mnt): fuse_unmount(mnt)
-    for ext in ("sqfs", "mount", "users"):
+    for ext in ("AppImage", "sqfs", "mount", "users"):
         try: os.unlink(f"{APPS}/.images/{name}.{ext}")
         except OSError: pass
     try: os.rmdir(f"{APPS}/.images")

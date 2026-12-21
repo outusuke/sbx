@@ -254,14 +254,36 @@ def is_our_install(name, src, dest, link, want_link):
     return not (want_link and os.path.lexists(link) and not is_sbx_link(link))
 
 
-def install_image(src, name, dest):
-    """A compressed install: the squashfs of the AppImage SRC is kept as ~/Apps/.images/NAME.sqfs and mounted on DEST, a new empty folder."""
+def copy_image(src, name):
+    """A private copy of the AppImage SRC in ~/Apps/.images, not yet in place of any older one."""
     d = f"{APPS}/.images"; os.makedirs(d, exist_ok=True)
-    off, img = appimage_offset(src), f"{d}/{name}.sqfs"
-    progress(f"copying the image of {os.path.basename(src)}...", final=not sys.stderr.isatty())
-    with open(src, "rb") as i, open(img, "wb") as o:
-        i.seek(off); shutil.copyfileobj(i, o, 1 << 20)
-    os.makedirs(dest); mount_squashfs(img, dest)
+    new = f"{d}/.{name}.new"
+    progress(f"copying {os.path.basename(src)}...", final=not sys.stderr.isatty())
+    shutil.copyfile(src, new); os.chmod(new, 0o600)     # nothing may start it outside sbx
+    return new
+
+
+def give_back_image(name, updating):
+    """Called before a compressed install goes, so the only copy of its AppImage is never deleted. Returns what to tell the person."""
+    img, origin = installed_image(name), installed_value(name, "origin")
+    if origin and os.path.isfile(origin) and filecmp.cmp(origin, img, shallow=False): return ""
+    bare = img.endswith(".sqfs")
+    if bare or updating:
+        try: move_to_trash(img); return f"moved {tilde(img)} to the Trash"
+        except OSError: pass
+    folder = os.path.dirname(origin) if origin else ""
+    if not os.path.isdir(folder): folder = f"{HOME}/Downloads"
+    stem, ext = os.path.splitext(os.path.basename(origin) if origin and not bare else os.path.basename(img))
+    target, n = f"{folder}/{stem}{ext}", 1
+    while os.path.lexists(target): n += 1; target = f"{folder}/{stem}-{n}{ext}"
+    try:
+        os.makedirs(folder, exist_ok=True)
+        shutil.move(img, target)
+    except OSError as e:
+        if os.path.isfile(img) and os.path.lexists(target): os.unlink(target)
+        die(f"couldn't move the AppImage of {name} to {tilde(folder)} ({e.strerror or e}); nothing was removed")
+    os.chmod(target, 0o644)
+    return f"kept your AppImage: {tilde(target)}"
 
 
 def ensure_appdir(conf, dest):
@@ -360,37 +382,53 @@ def cmd_install(a):
         if not fix: die("nothing installed", 0)
     os.makedirs(APPS, exist_ok=True)
     from_dir = os.path.isdir(src)
-    tmp = None
+    tmp = new = None
+    placed = False                                                          # until then an older install must survive a failure
+
+    def remove_old():
+        flags = ["--trash"] if shutil.which("gio") else []
+        cmd_uninstall([name, "--yes"] + flags + (["--update"] if installed_image(name) else []))
     try:
         if os.path.isdir(src):
             root = src
         elif compressed:
-            appimage_offset(src)
-            if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else [])); replace = False
-            install_image(src, name, dest); root = dest
-            bad = link_escapes(root)
-            if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
+            off = appimage_offset(src)
+            new = copy_image(src, name)
+            root = tmp = tempfile.mkdtemp(prefix=".look.", dir=APPS)
+            mount_squashfs(new, tmp, off)
         else:
             tmp = tempfile.mkdtemp(prefix=".extract.", dir=APPS)
             unpack(src, tmp)
             top = os.listdir(tmp)
             root = f"{tmp}/{top[0]}" if len(top) == 1 and os.path.isdir(f"{tmp}/{top[0]}") and not os.path.islink(f"{tmp}/{top[0]}") else tmp
+        if not from_dir:
             bad = link_escapes(root)
-            if bad: die(f"the archive holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
+            if bad: die(f"the {'AppImage' if compressed else 'archive'} holds a link that points outside its folder ({os.path.relpath(bad, root)}); not installing it")
         if appimage and not launcher:
             if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
             rel = "AppRun"
         else: rel = pick_launcher(root, name, launcher, guessed)
-        if replace: cmd_uninstall([name, "--yes"] + (["--trash"] if shutil.which("gio") else []))    # after unpacking, so a bad archive keeps the old one
+        if replace: remove_old()                                             # after the checks, so a bad file keeps the old one
         if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
-        if compressed: pass                                                # already mounted on dest
+        if compressed:
+            fuse_unmount(tmp)
+            os.rename(new, f"{APPS}/.images/{name}.AppImage"); placed = True
+            os.makedirs(dest); mount_squashfs(f"{APPS}/.images/{name}.AppImage", dest, off)
         elif os.path.isdir(src): shutil.move(root, dest)
         else: os.rename(root, dest)
     except BaseException:
-        if compressed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
+        if placed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
         raise
     finally:
-        if tmp: shutil.rmtree(tmp, ignore_errors=True)
+        if compressed and tmp:
+            if is_mounted(tmp): fuse_unmount(tmp)
+            try: os.rmdir(tmp)                                               # never rmtree a mount point
+            except OSError: pass
+        elif tmp: shutil.rmtree(tmp, ignore_errors=True)
+        if new and os.path.lexists(new):
+            os.unlink(new)
+            try: os.rmdir(f"{APPS}/.images")
+            except OSError: pass
     made_conf = not os.path.exists(conf)
     try:
         print(f"program is in {tilde(dest)}" + (f" (moved from {tilde(src)})" if from_dir else ""))
@@ -404,7 +442,8 @@ def cmd_install(a):
             warn(f"{rel} keeps its execute bit: sbx can only start a program without it if it is a dynamically linked ELF file")
         os.makedirs(INSTALLED, exist_ok=True)
         stamp = archive_stamp(src)
-        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.sqfs\n" if compressed else ""))
+        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.AppImage\noffset={off}\n" if compressed else "")
+                                                     + (f"origin={os.path.abspath(src)}\n" if compressed and "\n" not in src else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(dest)}\n")
@@ -453,8 +492,8 @@ def cmd_uninstall(a):
     """sbx uninstall [--yes] [--trash] NAME: remove a program made by sbx install, with its link, menu entry and install record. Its folder
     is deleted, or with --trash moved to the Trash (restorable). Its private home (what it saved) and its settings file stay; sbx clean NAME
     and sbx reset NAME remove those."""
-    yes, trash = "--yes" in a, "--trash" in a
-    a = [x for x in a if x not in ("--yes", "--trash")]
+    yes, trash, updating = "--yes" in a, "--trash" in a, "--update" in a
+    a = [x for x in a if x not in ("--yes", "--trash", "--update")]
     if len(a) != 1 or a[0].startswith("-"): die("usage: sbx uninstall [--yes] [--trash] NAME")
     if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
     name = a[0]
@@ -469,7 +508,13 @@ def cmd_uninstall(a):
         if not sys.stdin.isatty(): die("not asking without a terminal; add --yes")
         if input(f"{'Move to the Trash' if trash and inside else 'Delete'} {tilde(dest) if inside else 'the install record'} of '{name}', its link and its menu entry? Its private home stays. [y/N] ").strip().lower() not in ("y", "yes"):
             die("nothing deleted", 0)
-    if installed_image(name): drop_image(name)
+    image = installed_image(name)
+    if image:
+        if is_mounted(dest): fuse_unmount(dest)
+        note = give_back_image(name, updating)
+        drop_image(name)
+        if note: print(note)
+        if os.path.isdir(dest) and not os.listdir(dest): os.rmdir(dest); inside = False     # only the empty mount point
     if inside and trash:
         try: move_to_trash(dest)
         except OSError as e: die(f"couldn't move {tilde(dest)} to the Trash ({e}); nothing was changed. Without --trash it is deleted instead")
@@ -482,7 +527,7 @@ def cmd_uninstall(a):
         if sys.version_info >= (3, 12): shutil.rmtree(dest, onexc=unlock)
         else: shutil.rmtree(dest, onerror=unlock)
         print(f"removed {tilde(dest)}")
-    elif made: warn(f"{made} is not inside {tilde(dest)}; the program's files were left where they are")
+    elif made and not image: warn(f"{made} is not inside {tilde(dest)}; the program's files were left where they are")
     link = f"{HOME}/.local/bin/{name}"
     if is_sbx_link(link): os.unlink(link); print(f"removed {tilde(link)}")
     for p in dict.fromkeys(our_launchers(name) + our_launchers(name, by_program=True)): os.unlink(p); print(f"removed {tilde(p)}")

@@ -162,13 +162,18 @@ def in_once(path):
     return path.startswith(once_folder() + "/once.")
 
 
-def installed_image(name):
-    """The squashfs file of a compressed install of NAME (`image=` in its record), or None."""
+def installed_value(name, key):
+    """The KEY= line of NAME's install record, or None."""
     try:
         with open(f"{INSTALLED}/{name}") as f: lines = f.read().splitlines()
     except OSError:
         return None
-    img = next((l[6:] for l in lines[1:] if l.startswith("image=")), None)
+    return next((l[len(key) + 1:] for l in lines[1:] if l.startswith(key + "=")), None)
+
+
+def installed_image(name):
+    """The stored image of a compressed install of NAME (`image=` in its record), or None."""
+    img = installed_value(name, "image")
     return img if img and img.startswith("/") and os.path.isfile(img) else None
 
 

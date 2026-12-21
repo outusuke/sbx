@@ -90,7 +90,7 @@ The program goes to `~/Apps/NAME`, shared with it read-only. Its launcher loses 
 
 A type 2 AppImage installs the same way (`sbx install Foo-1.2.3-x86_64.AppImage`; the name is `foo`). `unsquashfs` unpacks it in a sandbox with no network and no home, and it starts through its `AppRun`. `sbx open Foo.AppImage` runs one without installing it, from a temporary folder that is deleted afterwards. `sbx desktop --install-opener` adds "Run in sbx" to Open With.
 
-Experimental: `sbx install --compressed` keeps the AppImage's compressed image and mounts it with `squashfuse` while the program runs. It saves disk space, but your computer reads the image outside the sandbox when it mounts it, so use it only for programs you trust. `sbx appimage compressed on` makes it the default and `--unpacked` overrides it. `sbx doctor` says what is missing.
+Experimental: `sbx install --compressed` keeps a copy of the AppImage and mounts its compressed image with `squashfuse` while the program runs. It saves disk space, but your computer reads the image outside the sandbox when it mounts it, so use it only for programs you trust. `sbx appimage compressed on` makes it the default and `--unpacked` overrides it. `sbx doctor` says what is missing. Uninstalling never deletes the only copy: if your download is gone or changed, the AppImage is put back where it came from (or in `~/Downloads`).
 
 `sbx appimage on` registers a system-wide handler (binfmt_misc, one administrator prompt) for everyone on the computer, so every AppImage you start runs like "Run in sbx". `sbx appimage off` removes it.
 
