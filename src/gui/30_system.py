@@ -269,7 +269,7 @@ def origin_source(name):
     rec = read_origin(name)
     if not rec: return None
     path, _meta, moved = rec
-    return {"kind": source_kind(path), "path": path, "missing": not os.path.isfile(path), "moved": moved,
+    return {"kind": source_kind(path), "path": path, "missing": not os.path.isfile(path) and not installed_image(name), "moved": moved,
             "moved_exists": bool(moved and os.path.isfile(moved))}
 
 
