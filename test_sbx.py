@@ -3358,7 +3358,7 @@ class Install(unittest.TestCase):
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
 
     def test_a_newer_appimage_updates_without_a_second_question(self):
-        h, S = self.home, self.S; ai = self.appimage()
+        S = self.S; ai = self.appimage()
         self.assertIsNone(self.call("cmd_install", ai)[0])
         self.appimage(); os.utime(ai, ns=(1, 1))
         S["ask_to_replace"] = lambda n, d: self.fail("asked twice")
@@ -3368,7 +3368,7 @@ class Install(unittest.TestCase):
         self.assertEqual(S["installed_value"]("foo", "appname"), "Foo")
 
     def test_another_app_with_the_same_file_name_does_not_replace_the_install(self):
-        h, S = self.home, self.S; ai = self.appimage()
+        h = self.home; ai = self.appimage()
         self.assertIsNone(self.call("cmd_install", ai)[0])
         for desktop in (b"[Desktop Entry]\nName=Bar\n", b""):
             self.appimage(files={"AppRun": b"#!/bin/sh\n", "foo.desktop": desktop}); os.utime(ai, ns=(1, 1))
