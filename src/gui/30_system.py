@@ -327,6 +327,15 @@ def pending_decisions():
     return {n: p for n in names if NAME_RE.match(n) and (p := read_pending(n)) and not pending_stale(n, p)}
 
 
+def pending_text(scope, p):
+    """What the decision P is about, for the page and for the question after Launch."""
+    if p["rule"] == "d":
+        return (f"The original is still at {tilde(p['old'])}. A different file now wants the name {scope} and would share its settings and private home. "
+                "Accept only if it really is the same program; for a different one start it with --name=OTHER in a terminal instead.")
+    return (f"{scope} was first run from {tilde(p['old'])}, which is gone. Now it is started from {tilde(p['new'])}. "
+            "If that is the same program, accept it. Until you decide, sbx won't start it.")
+
+
 def program_groups():
     """(the programs you set up, the ones only run from the terminal). Set up: a settings file, an sbx link or launcher, or running now.
     The others are just a private home that a run created, as for `sbx curl ...` typed once; System ones come first there, Downloaded last."""

@@ -1238,6 +1238,14 @@ class Units(unittest.TestCase):
         self.assertIn("sbx rebind game", self.said[-1])
         self.assertEqual(S["pending_names"](), ["game"])
 
+    def test_no_notification_when_the_window_started_the_program(self):
+        self._origins()
+        old = self.write("Downloads/Crash", "one"); self.origin("game", old); os.unlink(old)
+        new = self.write("Games/CrashDeluxe", "two")
+        with mock.patch.dict(os.environ, {"SBX_FROM_GUI": "1"}):
+            self.assertFalse(self.origin("game", new))
+        self.assertEqual(self.pinged, []); self.assertEqual(self.S["pending_names"](), ["game"])
+
     def test_a_different_program_while_the_original_exists_is_refused_and_left_pending(self):
         self._origins(); S = self.S
         old = self.write("apps/firefox", "the real one"); self.origin("ff", old)
@@ -5073,6 +5081,53 @@ class Gui(unittest.TestCase):
         with mock.patch.object(G["subprocess"], "run", side_effect=OSError("no sbx")):
             G["Win"].decide_pending(win, "game", True)
         win.alert.assert_called_once(); win.nav.replace.assert_not_called()
+
+    def test_launch_asks_the_decision_in_the_window_instead_of_showing_the_error(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock(); timers = []
+        proc = mock.MagicMock(); proc.poll.return_value = 1
+        for name, asked in (("game", True), ("nothing waits", False)):
+            win.reset_mock(); timers.clear()
+            with mock.patch.dict(G, {"start_command": lambda n: (["/usr/bin/sbx", n], None)}), \
+                 mock.patch.object(G["shutil"], "which", lambda n: None), \
+                 mock.patch.object(G["subprocess"], "Popen", return_value=proc) as popen, \
+                 mock.patch.object(G["GLib"], "timeout_add", lambda ms, fn: timers.append(fn)):
+                G["Win"].run_program(win, name)
+            self.assertEqual(popen.call_args.kwargs["env"]["SBX_FROM_GUI"], "1")
+            timers[0]()
+            self.assertEqual(win.ask_pending.called, asked); self.assertEqual(win.alert.called, not asked)
+
+    def test_launch_through_systemd_run_passes_the_window_marker(self):
+        G = self.G; cmds = []; proc = mock.MagicMock(); proc.poll.return_value = 0
+        with mock.patch.dict(G, {"start_command": lambda n: (["/usr/bin/sbx", n], None)}), \
+             mock.patch.object(G["shutil"], "which", lambda n: "/usr/bin/systemd-run"), \
+             mock.patch.object(G["subprocess"], "Popen", lambda cmd, **kw: cmds.append(cmd) or proc):
+            G["Win"].run_program(mock.MagicMock(), "app")
+        self.assertIn("--setenv=SBX_FROM_GUI=1", cmds[0])
+
+    def test_the_question_after_launch_starts_the_program_once_accepted(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock(); adw = G["Adw"]
+        dialog = adw.AlertDialog.return_value; adw.AlertDialog.reset_mock()
+        G["Win"].ask_pending(win, "nothing waits"); adw.AlertDialog.assert_not_called()
+        G["Win"].ask_pending(win, "game")
+        self.assertIn("~/Downloads/Crash", adw.AlertDialog.call_args.kwargs["body"])
+        dialog.set_default_response.assert_called_with("accept")
+        G["Win"].ask_pending(win, "ff"); dialog.set_default_response.assert_called_with("later")                     # rule d: never the default
+        done = dialog.choose.call_args[0][2]; dialog.choose_finish.return_value = "accept"
+        done(dialog, None); win.decide_pending.assert_called_once_with("ff", True, start=True)
+        dialog.choose_finish.return_value = "dismiss"; done(dialog, None); win.decide_pending.assert_called_with("ff", False, start=True)
+        win.reset_mock(); dialog.choose_finish.return_value = "later"; done(dialog, None)
+        win.decide_pending.assert_not_called(); win.fill_apps.assert_called_once()
+
+    def test_accepting_after_launch_starts_it_without_asking_to_start_again(self):
+        G = self.G; win = mock.MagicMock(); done = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.object(G["subprocess"], "run", return_value=done):
+            G["Win"].decide_pending(win, "game", True, start=True)
+            win.run_program.assert_called_once_with("game")
+            win.reset_mock(); G["Win"].decide_pending(win, "game", False, start=True); win.run_program.assert_not_called()
+        failed = types.SimpleNamespace(returncode=1, stdout="", stderr="no\n")
+        with mock.patch.object(G["subprocess"], "run", return_value=failed):
+            win.reset_mock(); G["Win"].decide_pending(win, "game", True, start=True)
+        win.run_program.assert_not_called(); win.alert.assert_called_once()
 
     def test_the_decision_made_through_the_cli_clears_the_banner(self):
         G, S = self.G, self.S; self._gui_waiting()

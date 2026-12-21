@@ -243,8 +243,9 @@ def hold(name, old, real, rule):
         tail = f"Same program: sbx rebind {name}. Not the same: sbx rebind --dismiss {name}, then --name=OTHER for a home of its own"
     try:
         write_pending(name, old, real, rule, f"was first run from {tilde(old)}, {why}")
-        notify_click(f"{name} is waiting for your decision. Open sbx-gui and use the buttons on its page, or run: sbx rebind {name}",
-                     f"{name} is waiting for your decision. Click to open sbx, which has a button to decide.", "Open sbx", [name])
+        if not os.environ.get("SBX_FROM_GUI"):                     # the window asks right there
+            notify_click(f"{name} is waiting for your decision. Open sbx-gui and use the buttons on its page, or run: sbx rebind {name}",
+                         f"{name} is waiting for your decision. Click to open sbx, which has a button to decide.", "Open sbx", [name])
     except OSError:
         tail = f"sbx can't save a decision in {tilde(CONF)}. The same program: run it once with --rebind. A different one: --name=OTHER"
     die(f"'{name}' was first run from {tilde(old)}, {why}. They would share the settings and private home of '{name}'.\n      {tail}")

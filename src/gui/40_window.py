@@ -662,12 +662,7 @@ class Win(Adw.ApplicationWindow):
         p = pending_decisions().get(scope)
         if not p: return None
         other = p["rule"] == "d"
-        text = (f"The original is still at {tilde(p['old'])}. A different file now wants the name {scope} and would share its settings and private home. "
-                "Accept only if it really is the same program; for a different one start it with --name=OTHER in a terminal instead."
-                if other else
-                f"{scope} was first run from {tilde(p['old'])}, which is gone. Now it is started from {tilde(p['new'])}. "
-                "If that is the same program, accept it. Until you decide, sbx won't start it.")
-        g = Adw.PreferencesGroup(title="Waiting for your decision", description=GLib.markup_escape_text(text))
+        g = Adw.PreferencesGroup(title="Waiting for your decision", description=GLib.markup_escape_text(pending_text(scope, p)))
         g.add(Adw.ActionRow(title=f"{tilde(p['old'])} → {tilde(p['new'])}", use_markup=False))
         accept = Gtk.Button(label="Same program, accept", valign=Gtk.Align.CENTER, css_classes=["destructive-action" if other else "suggested-action"])
         dismiss = Gtk.Button(label="Dismiss", valign=Gtk.Align.CENTER, css_classes=["flat"])
@@ -683,7 +678,24 @@ class Win(Adw.ApplicationWindow):
         g.set_header_suffix(box)
         return g
 
-    def decide_pending(self, name, accept):
+    def ask_pending(self, name):
+        """Launch stopped on a decision: ask it here, and start the program when it is accepted."""
+        p = pending_decisions().get(name)
+        if not p: return
+        other = p["rule"] == "d"
+        d = Adw.AlertDialog(heading=f"Is this the same {name}?", body=pending_text(name, p))
+        d.add_response("later", "Not now"); d.add_response("dismiss", "Dismiss"); d.add_response("accept", "Same program, start it")
+        d.set_response_appearance("accept", Adw.ResponseAppearance.DESTRUCTIVE if other else Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("later" if other else "accept"); d.set_close_response("later")
+
+        def done(dlg, res):
+            choice = dlg.choose_finish(res)
+            if choice != "later": return self.decide_pending(name, choice == "accept", start=True)
+            self.fill_apps()
+            if CURRENT == [name]: self.nav.replace([self.main, self.program_page(name)])
+        d.choose(self, None, done)
+
+    def decide_pending(self, name, accept, start=False):
         """Same program, accept / Dismiss. sbx itself decides (sbx rebind), like the link and app menu switches do."""
         try: r = subprocess.run([sbx_cmd(), "rebind"] + ([] if accept else ["--dismiss"]) + [name], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as e:
@@ -692,6 +704,7 @@ class Win(Adw.ApplicationWindow):
         self.fill_apps()
         if r.returncode != 0:
             return self.alert("Couldn't decide", (r.stderr or r.stdout).strip()[-700:] or f"Exit code {r.returncode}")
+        if accept and start: return self.run_program(name)
         self.toasts.add_toast(Adw.Toast(title=f"{name} is accepted. Start it again." if accept else f"Dismissed. sbx asks again the next time {name} starts from there."))
 
     def switch_row(self, scope, key, page_rows=None):
@@ -1359,7 +1372,7 @@ class Win(Adw.ApplicationWindow):
         sr = shutil.which("systemd-run")
         if sr:
             cmd = [sr, "--user", "--collect", "--quiet", "--same-dir", f"--unit={unit_name(name)}",
-                   f"--property=SyslogIdentifier={name}"]
+                   f"--property=SyslogIdentifier={name}", "--setenv=SBX_FROM_GUI=1"]
             for k in ("WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
                       "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XCURSOR_THEME", "XCURSOR_SIZE",
                       "LANG", "LANGUAGE", "LC_ALL", "TZ", "PATH"):
@@ -1368,7 +1381,7 @@ class Win(Adw.ApplicationWindow):
         else:
             cmd = argv
         err = tempfile.TemporaryFile()
-        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True, env={**os.environ, "SBX_FROM_GUI": "1"})
         except OSError as e:
             err.close()
             return self.alert("Couldn't start sbx", str(e))
@@ -1376,7 +1389,9 @@ class Win(Adw.ApplicationWindow):
 
         def check():
             rc = p.poll()
-            if rc not in (None, 0):
+            if rc not in (None, 0) and name in pending_decisions():
+                self.ask_pending(name)
+            elif rc not in (None, 0):
                 err.seek(0)
                 self.alert(f"{name} stopped with an error", err.read(4096).decode(errors="replace")[-700:] or f"Exit code {rc}")
             err.close()
