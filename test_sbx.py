@@ -2548,7 +2548,7 @@ class Units(unittest.TestCase):
             ask, once, inst = S["ask_install_or_once"], S["run_appimage_once"], S["install_with_popup"]
             S["appimage_start"]([img]); ask.assert_not_called(); once.assert_called_once()
             with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["ask", "on"])
-            once.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once_with("foo"); once.assert_called_once()
+            once.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once_with("foo", False); once.assert_called_once()
             ask.return_value = "install"; once.reset_mock(); S["appimage_start"]([img]); inst.assert_called_once_with([img], img); once.assert_not_called()
             ask.return_value = None; inst.reset_mock(); S["appimage_start"]([img]); once.assert_not_called(); inst.assert_not_called()
             for why, args, extra in (("arguments", [img, "x"], {}), ("a terminal", [img], {"has_terminal": lambda: True}), ("an installed app", [img], {})):
@@ -3335,6 +3335,36 @@ class Install(unittest.TestCase):
         S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)   # gio will not trash inside /tmp
         code, out, err = self.call("cmd_install", ai); self.assertIsNone(code, err)
         self.assertTrue(S["installed_image"]("foo"), "still compressed")
+
+    def test_a_newer_appimage_updates_without_a_second_question(self):
+        h, S = self.home, self.S; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        self.appimage(); os.utime(ai, ns=(1, 1))
+        S["ask_to_replace"] = lambda n, d: self.fail("asked twice")
+        S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
+        code, out, err = self.call("cmd_install", "--update", ai); self.assertIsNone(code, err)
+        self.assertEqual(S["installed_stamp"]("foo"), S["archive_stamp"](ai))
+        self.assertEqual(S["installed_value"]("foo", "appname"), "Foo")
+
+    def test_another_app_with_the_same_file_name_does_not_replace_the_install(self):
+        h, S = self.home, self.S; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        for desktop in (b"[Desktop Entry]\nName=Bar\n", b""):
+            self.appimage(files={"AppRun": b"#!/bin/sh\n", "foo.desktop": desktop}); os.utime(ai, ns=(1, 1))
+            code, out, err = self.call("cmd_install", "--update", ai)
+            self.assertEqual(code, 1); self.assertIn("is 'Foo'", err)
+            self.assertTrue(os.path.isfile(f"{h}/Apps/foo/usr/share/foo.txt"))
+
+    def test_a_double_click_on_an_installed_appimage_starts_it_or_offers_an_update(self):
+        S = self.S; ai = self.appimage()
+        self.assertIsNone(self.call("cmd_install", ai)[0])
+        start, ask, inst = mock.Mock(), mock.Mock(return_value="install"), mock.Mock()
+        S.update(start_installed=start, ask_install_or_once=ask, install_with_popup=inst, ask_by_default=lambda: True,
+                 has_terminal=lambda: False, ASK_SKIP=f"{self.tmp}/skip", run_appimage_once=mock.Mock())
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0", "SBX_ACTIVE": ""}):
+            S["appimage_start"]([ai]); start.assert_called_once_with("foo"); ask.assert_not_called()
+            os.utime(ai, ns=(1, 1))
+            S["appimage_start"]([ai]); ask.assert_called_once_with("foo", True); inst.assert_called_once_with(["--update", ai], ai)
 
     def test_the_install_question_says_whether_it_stays_compressed(self):
         S = self.S; ai = self.appimage(); seen = []

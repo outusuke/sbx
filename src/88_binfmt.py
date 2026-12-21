@@ -100,7 +100,7 @@ def cmd_ask_default(a):
     if not appimage_on(): die("this needs the handler first: sbx appimage on")
     os.makedirs(CONF, exist_ok=True)
     open(ASK_FLAG, "w").close()
-    print("A double-clicked AppImage now asks: Install or Run once. Terminal starts never ask. Undo with: sbx appimage ask off")
+    print("A double-clicked AppImage now asks: Install (or Update) or Run once. Terminal starts never ask. Undo with: sbx appimage ask off")
 
 
 def cmd_appimage(a):
@@ -143,27 +143,42 @@ def has_terminal():
     return sys.stdin.isatty() or sys.stderr.isatty()
 
 
+def is_double_click(a):
+    """A desktop and no terminal, no arguments, not from inside sbx."""
+    return bool(len(a) == 1 and not os.environ.get("SBX_ACTIVE") and not has_terminal() and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")))
+
+
+def installed_appimage(name):
+    return installed_launcher(name) == f"{APPS}/{name}/AppRun" and installed_stamp(name) is not None
+
+
 def should_ask(a, name):
-    """Only a double-click on an AppImage you haven't installed: a desktop and no terminal, no arguments, not from inside sbx."""
-    return bool(ask_by_default() and len(a) == 1 and name and clean(name) == name and not os.environ.get("SBX_ACTIVE") and not has_terminal()
-                and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
-                and not os.path.isdir(f"{APPS}/{name}") and not os.path.exists(f"{ASK_SKIP}/{name}"))
+    """A double-click on an AppImage that isn't installed yet, or that would update an installed one."""
+    return bool(ask_by_default() and is_double_click(a) and name and clean(name) == name
+                and (installed_appimage(name) or not os.path.isdir(f"{APPS}/{name}")) and not os.path.exists(f"{ASK_SKIP}/{name}"))
 
 
-def ask_install_or_once(name):
+def start_installed(name):
+    me = os.path.realpath(sys.argv[0])
+    os.execv(sys.executable, [sys.executable, me, f"--name={name}", installed_launcher(name)])
+
+
+def ask_install_or_once(name, update=False):
     """'install', 'once', 'always' (once, and never ask about this app again) or None (cancelled). Without sbx-gui it uses zenity or
     kdialog, and with neither it runs once."""
-    got = ask_in_window(["--ask-appimage", name], ("install", "once", "always", "cancel"))
+    got = ask_in_window(["--ask-appimage", name] + (["update"] if update else []), ("install", "once", "always", "cancel"))
     if got: return None if got == "cancel" else got
-    q = f"Open {name} in sbx.\nRun once starts it from a temporary copy that is deleted afterwards. Install keeps it in ~/Apps and adds it to your app menu."
+    ok = "Update" if update else "Install"
+    q = f"Open {name} in sbx.\nRun once starts it from a temporary copy that is deleted afterwards. " + (
+        "Update replaces the installed version; its data and settings stay." if update else "Install keeps it in ~/Apps and adds it to your app menu.")
     try:
         if shutil.which("zenity"):
-            r = subprocess.run(["zenity", "--question", "--no-markup", "--title=" + name, "--width=420", "--text=" + q, "--ok-label=Install", "--cancel-label=Cancel",
+            r = subprocess.run(["zenity", "--question", "--no-markup", "--title=" + name, "--width=420", "--text=" + q, "--ok-label=" + ok, "--cancel-label=Cancel",
                                 "--extra-button=Run once", "--extra-button=Run once, don't ask again"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
             if r.returncode == 0: return "install"
             return {"Run once": "once", "Run once, don't ask again": "always"}.get(r.stdout.strip())
         if shutil.which("kdialog"):
-            rc = subprocess.run(["kdialog", "--yesnocancel", q, "--title", name, "--yes-label", "Install", "--no-label", "Run once", "--cancel-label", "Cancel"],
+            rc = subprocess.run(["kdialog", "--yesnocancel", q, "--title", name, "--yes-label", ok, "--no-label", "Run once", "--cancel-label", "Cancel"],
                                 stdin=subprocess.DEVNULL, timeout=300).returncode
             return {0: "install", 1: "once"}.get(rc)
     except (OSError, subprocess.TimeoutExpired): return None
@@ -175,10 +190,12 @@ def appimage_start(a):
     if appimage_kind(a[0]) != "2": die(f"{os.path.basename(a[0])} is not a type 2 AppImage")
     f = os.path.abspath(a[0])
     name = guess_name(f)
+    update = installed_appimage(name)
+    if update and is_double_click(a) and archive_stamp(f) == installed_stamp(name): return start_installed(name)
     if should_ask(a, name):
-        choice = ask_install_or_once(name)
+        choice = ask_install_or_once(name, update)
         if choice is None: return
-        if choice == "install": return install_with_popup([f], f)
+        if choice == "install": return install_with_popup((["--update"] if update else []) + [f], f)
         if choice == "always":
             os.makedirs(ASK_SKIP, exist_ok=True)
             open(f"{ASK_SKIP}/{name}", "w").close()

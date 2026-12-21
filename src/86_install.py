@@ -245,6 +245,18 @@ def installed_stamp(name):
         return None
 
 
+def app_identity(root):
+    """Name= from the .desktop file at the top of an AppImage, or ""."""
+    try:
+        for f in sorted(glob.glob(f"{glob.escape(root)}/*.desktop"))[:1]:
+            if not os.path.realpath(f).startswith(os.path.realpath(root) + "/") or not os.path.isfile(f): continue
+            with open(f, errors="replace") as fh: m = re.search(r"^Name=(.+)$", fh.read(65536), re.M)
+            return " ".join(m[1].split())[:200] if m else ""
+    except OSError:
+        pass
+    return ""
+
+
 def is_our_install(name, src, dest, link, want_link):
     made, menu = installed_launcher(name), f"{user_launchers()}/{name}.desktop"
     base = os.path.realpath(dest)
@@ -318,11 +330,12 @@ def cmd_install(a):
     it by path outside the sandbox fails, and sbx sets the bit just for its own run); an app-menu entry starts it through sbx. --link also makes
     NAME start it in a terminal (a link in ~/.local/bin, as sbx link does); nothing is put in your PATH without it.
     The program's folder is shared read-only (a settings file, read_only=...). Data goes to its private home, as for any program."""
-    launcher, rest, i, want_link, popup, yes, compressed, unpacked = None, [], 0, False, False, False, False, False
+    launcher, rest, i, want_link, popup, yes, compressed, unpacked, update = None, [], 0, False, False, False, False, False, False
     while i < len(a):
         if a[i] == "--link": want_link = True; i += 1
         elif a[i] == "--notify": popup = True; i += 1
         elif a[i] == "--yes": yes = True; i += 1
+        elif a[i] == "--update": update = True; i += 1
         elif a[i] == "--compressed": compressed = True; i += 1
         elif a[i] == "--unpacked": unpacked = True; i += 1
         elif a[i] == "--launcher":
@@ -361,7 +374,7 @@ def cmd_install(a):
         if archive_stamp(src) and archive_stamp(src) == installed_stamp(name):
             print(f"{name} is already installed in {tilde(dest)}"); return
         if running(name): die(f"{name} is running. Stop it first: sbx stop {name}")
-        got = ask_to_replace(name, dest)
+        got = True if update else ask_to_replace(name, dest)        # --update: already answered in the double-click dialog
         if got is False: die("nothing installed", 0)
         replace = got is True
         want_link = want_link or (replace and is_sbx_link(link))
@@ -423,6 +436,12 @@ def cmd_install(a):
             if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
             rel = "AppRun"
         else: rel = pick_launcher(root, name, launcher, guessed)
+        ident = app_identity(root) if appimage else ""
+        if appimage and replace:
+            old = installed_value(name, "appname") or app_identity(dest)
+            if old and old != ident:       # same file name, other app: it would inherit this one's data and settings
+                die(f"{name} is '{old}', but this file " + (f"calls itself '{ident}'" if ident else "doesn't say what it is")
+                    + f". To replace it anyway: sbx uninstall {name}, then install")
         if replace: remove_old()                                             # after the checks, so a bad file keeps the old one
         if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
         if compressed:
@@ -458,7 +477,8 @@ def cmd_install(a):
         os.makedirs(INSTALLED, exist_ok=True)
         stamp = archive_stamp(src)
         with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.AppImage\noffset={off}\n" if compressed else "")
-                                                     + (f"origin={os.path.abspath(src)}\n" if compressed and "\n" not in src else ""))
+                                                     + (f"origin={os.path.abspath(src)}\n" if compressed and "\n" not in src else "")
+                                                     + (f"appname={ident}\n" if ident else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(dest)}\n")

@@ -200,8 +200,9 @@ so it applies to every user of the computer; it refuses when another AppImage ha
 Needs unsquashfs (squashfs\-tools). Not from inside a sandbox.
 .TP
 .B sbx appimage ask on|off|status|reset
-With the handler on: double\-clicking an AppImage you have not installed offers Install or Run once. Terminal starts, starts with arguments
-and apps already in ~/Apps never ask. The dialog is zenity or kdialog; with neither, it runs once. With zenity, "Run once, don't ask again"
+With the handler on: double\-clicking an AppImage you have not installed offers Install or Run once, and a newer file of an installed one offers Update or Run once
+(data and settings stay; a file whose .desktop Name differs is refused). The unchanged file starts the installed copy.
+Terminal starts and starts with arguments never ask. The dialog is zenity or kdialog; with neither, it runs once. With zenity, "Run once, don't ask again"
 remembers the app;
 .B reset
 asks about every app again. Per user.
