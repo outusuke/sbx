@@ -5260,6 +5260,26 @@ class Gui(unittest.TestCase):
         changed()
         with open(f"{G['APPS']}/app.conf") as f: self.assertEqual(f.read(), "limits=balanced\n")
 
+    def test_the_gtk_file_dialog_row_writes_gtk_portal_and_undo_drops_it(self):
+        G = self.G; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True)
+        conf = f"{G['APPS']}/app.conf"
+        with open(f"{G['CONF']}/default.conf", "w") as f: f.write("gtk_portal=0\n")
+        btn = G["Gtk"].Button.return_value
+        row = G["Win"].gtk_row(mock.MagicMock(), "app", [])
+        values = [v for v, _ in G["GTK_CHOICES"]]
+        self.assertEqual(row.set_selected.call_args[0][0], values.index("0"))
+        self.assertFalse(os.path.exists(conf))
+        selected = row.connect.call_args[0][1]
+        for pick, want in (("auto", "gtk_portal=auto\n"), ("1", "gtk_portal=1\n"), ("0", "")):
+            row.get_selected.return_value = values.index(pick); selected()
+            with open(conf) as f: self.assertEqual(f.read(), want, pick)
+        row.get_selected.return_value = values.index("1"); selected()
+        btn.connect.call_args[0][1](None)
+        with open(conf) as f: self.assertEqual(f.read(), "")
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write("portals=0\n")
+        G["Win"].gtk_row(mock.MagicMock(), "app", [])
+        self.assertFalse(adw.ComboRow.return_value.set_sensitive.call_args[0][0])
+
     def test_a_choice_row_writes_nothing_when_the_default_already_says_it(self):
         G = self.G; os.makedirs(G["APPS"], exist_ok=True); choice = G["text_choice"]
         with open(f"{G['CONF']}/default.conf", "w") as f: f.write("io=low\n")

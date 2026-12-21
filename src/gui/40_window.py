@@ -430,13 +430,17 @@ class Win(Adw.ApplicationWindow):
                 if box is None: g.add(r)
                 else:
                     if box not in boxes:
-                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background" if key in ADVANCED else "", use_markup=False)
+                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK file dialog" if key in ADVANCED else "", use_markup=False)
                         g.add(boxes[box])
                     boxes[box].add_row(r); holder[key] = boxes[box]
                     if key not in ADVANCED:
                         names.setdefault(box, []).append(r.get_title())
                         if is_on(scope, key): boxes[box].set_expanded(True)       # a switch that is on never hides behind a closed row
                 members.append((r, key))
+            if "More desktop portals" in boxes:
+                r = self.gtk_row(scope, page_rows)
+                boxes["More desktop portals"].add_row(r)
+                members.append((r, "gtk_portal")); holder["gtk_portal"] = boxes["More desktop portals"]
             for box, titles in names.items(): boxes[box].set_subtitle(", ".join(titles))      # built from the rows, so it can't go stale
             page.add(g)
             found.append((g, members, holder))
@@ -757,6 +761,41 @@ class Win(Adw.ApplicationWindow):
         row.connect("notify::active", toggled)
         undo.connect("clicked", lambda *_: (set_key(scope, key, None), changed()))
         if page_rows is not None and (needs(key) or key == "portal_clipboard"): page_rows.append(show)
+        show()
+        return row
+
+    def gtk_row(self, scope, page_rows):
+        # not desktop-specific: GNOME and KDE both need the portal dialog to see host files
+        sub = "Lets GTK 3 apps open your desktop's file dialog. Automatic turns this off only if your cursor size is 0, which would crash them."
+        row = Adw.ComboRow(title="GTK file dialog", subtitle=sub, model=Gtk.StringList.new([t for _, t in GTK_CHOICES]), use_markup=False)
+        undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
+        row.add_suffix(undo)
+        values = [v for v, _ in GTK_CHOICES]
+        busy = [False]
+
+        def show():
+            own = limit_own(scope, "gtk_portal") is not None
+            busy[0] = True
+            row.set_selected(values.index(limit_text(scope, "gtk_portal") or "auto"))
+            busy[0] = False
+            undo.set_visible(own)
+            on = is_on(scope, "portals")
+            row.set_sensitive(on or own)                 # an own line stays undoable
+            row.set_tooltip_text(None if on else f"Turn on “{SWITCHES['portals'][0]}” first.")
+
+        def changed():
+            show()
+            for refresh in page_rows: refresh()
+
+        def selected(*_):
+            if busy[0]: return
+            value = values[row.get_selected()]
+            default = (limit_own(None, "gtk_portal") if scope is not None else "") or "auto"
+            set_limit(scope, "gtk_portal", None if value == default else value)
+            changed()
+        row.connect("notify::selected", selected)
+        undo.connect("clicked", lambda *_: (set_limit(scope, "gtk_portal", None), changed()))
+        page_rows.append(show)
         show()
         return row
 
