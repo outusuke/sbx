@@ -5115,14 +5115,20 @@ class Gui(unittest.TestCase):
                  mock.patch.object(G["GLib"], "timeout_add", lambda ms, fn: timers.append(fn)):
                 G["Win"].run_program(win, name)
             self.assertEqual(popen.call_args.kwargs["env"]["SBX_FROM_GUI"], "1")
-        launch("game", 0)                                                           # systemd-run exits 0 whatever sbx does
+        launch("ff", 0)                                                           # systemd-run exits 0 whatever sbx does
         self.assertIs(timers[0](), True); win.ask_pending.assert_not_called()       # the decision is older than this start: keep looking
-        later = time.time() + 5; os.utime(f"{G['CONF']}/pending/game", (later, later))      # sbx held it again after the start
-        self.assertFalse(timers[0]()); win.ask_pending.assert_called_once_with("game"); win.alert.assert_not_called()
+        later = time.time() + 5; os.utime(f"{G['CONF']}/pending/ff", (later, later))      # sbx held it again after the start
+        self.assertFalse(timers[0]()); win.ask_pending.assert_called_once_with("ff"); win.alert.assert_not_called()
         launch("nothing waits", 1); self.assertFalse(timers[0]())
         win.ask_pending.assert_not_called(); win.alert.assert_called_once()
         launch("nothing waits", 0); self.assertIs(timers[0](), True)
         win.alert.assert_not_called()
+
+    def test_launch_asks_at_once_when_a_missing_file_leaves_nothing_to_start(self):
+        G = self.G; self._gui_waiting(); win = mock.MagicMock()
+        with mock.patch.object(G["subprocess"], "Popen") as popen:
+            G["Win"].run_program(win, "game")
+        win.ask_pending.assert_called_once_with("game"); popen.assert_not_called()
 
     def test_launch_through_systemd_run_passes_the_window_marker(self):
         G = self.G; cmds = []; proc = mock.MagicMock(); proc.poll.return_value = 0

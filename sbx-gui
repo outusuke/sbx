@@ -2159,9 +2159,9 @@ class Win(Adw.ApplicationWindow):
         else:
             accept.connect("clicked", lambda *_: self.decide_pending(scope, True))
         dismiss.connect("clicked", lambda *_: self.decide_pending(scope, False))
-        box = Gtk.Box(spacing=6)
+        box = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)           # under the text: beside it the text is squeezed into a narrow column
         box.append(dismiss); box.append(accept)
-        g.set_header_suffix(box)
+        g.add(box)
         return g
 
     def ask_pending(self, name):
@@ -2853,6 +2853,7 @@ class Win(Adw.ApplicationWindow):
         # A transient user service has the systemd user manager as parent instead (its output goes to the journal).
         # ARGV: start exactly this one (when several programs share the name, see shared_group); otherwise the default one.
         problem = None
+        if argv is None and (p := pending_decisions().get(name)) and p["rule"] == "c": return self.ask_pending(name)     # sbx would only refuse it
         if argv is None: argv, problem = start_command(name)
         if problem: return self.alert(f"Can't start {name}", problem)
         sr = shutil.which("systemd-run")
