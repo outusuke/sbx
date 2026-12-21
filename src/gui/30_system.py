@@ -403,7 +403,7 @@ def installed_launcher(name):
     return p if p.startswith("/") and (os.path.isfile(p) or installed_image(name)) else None
 
 
-INSTALLED_NOTE = "Added by sbx install: the program’s own files. Remove only if it still starts."
+INSTALLED_NOTE = "Added by sbx install: the program needs it to start."
 
 
 def is_installed(name):

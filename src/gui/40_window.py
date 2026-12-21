@@ -1186,7 +1186,6 @@ class Win(Adw.ApplicationWindow):
                 ro = key == "read_only"
                 mode = Gtk.Button(label="Read only" if ro else "Read and write", valign=Gtk.Align.CENTER,       # the label says how it is now; a click flips it
                                   tooltip_text="Read only. Click to let the program change it." if ro else "Read and write. Click to make it read only.")
-                rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Stop sharing")
                 size.add_widget(mode)
 
                 def flip(_b, v=v, ro=ro):
@@ -1194,19 +1193,21 @@ class Win(Adw.ApplicationWindow):
                     self.toasts.add_toast(Adw.Toast(title=f"{v} is now " + ("read and write" if ro else "read only")))
                     GLib.idle_add(refill)                                        # not while the button is still handling its own signal
 
-                def stop_sharing(_b, v=v, key=key, mine=mine):
-                    def go():
-                        gone = take_item(scope, key, v)
-                        t = Adw.Toast(title=f"Stopped sharing {v}", button_label="Undo")          # the toast's own time is the time to undo
-                        t.connect("button-clicked", lambda *_: (restore_item(scope, key, v, gone), GLib.idle_add(refill)))
-                        self.toasts.add_toast(t)
-                        GLib.idle_add(refill)
-                    if mine: self.ask("Stop sharing the program’s own folder?",
-                                      f"{scope} may not start without {v}. You can undo this right afterwards, or add the folder again with Add folder.", "Stop sharing", go)
-                    else: go()
+                def stop_sharing(_b, v=v, key=key):
+                    gone = take_item(scope, key, v)
+                    t = Adw.Toast(title=f"Stopped sharing {v}", button_label="Undo")          # the toast's own time is the time to undo
+                    t.connect("button-clicked", lambda *_: (restore_item(scope, key, v, gone), GLib.idle_add(refill)))
+                    self.toasts.add_toast(t)
+                    GLib.idle_add(refill)
                 mode.connect("clicked", flip)
-                rm.connect("clicked", stop_sharing)
-                r.add_suffix(mode); r.add_suffix(rm); g.add(r); rows.append(r)
+                r.add_suffix(mode)
+                if mine:
+                    r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be removed"))
+                else:
+                    rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Stop sharing")
+                    rm.connect("clicked", stop_sharing)
+                    r.add_suffix(rm)
+                g.add(r); rows.append(r)
             if not rows:
                 r = Adw.ActionRow(title="None"); g.add(r); rows.append(r)
             if on_change: on_change()
@@ -1240,10 +1241,16 @@ class Win(Adw.ApplicationWindow):
                                              "for example SDL_VIDEODRIVER=x11. A bare NAME passes your own value through.")
         rows = []
 
+        def locked(key, v):
+            name, _, value = v.partition("=")
+            return key == "setenv" and name == "APPDIR" and is_installed_folder(scope, value)
+
         def apply(row, old):
             """old: (list key, value) of the entry this row shows, None for the row that adds."""
             if old is not None and row.get_text().strip() == old[1]: return           # nothing changed
-            bad = set_env_entry(scope, row.get_text(), old)
+            # set_env_entry replaces by name, so a new row could overwrite the locked one
+            taken = row.get_text().partition("=")[0].strip() == "APPDIR" and any(locked("setenv", v) for v in raw_list(scope, "setenv"))
+            bad = "APPDIR is set by sbx install and the program needs it to start." if taken else set_env_entry(scope, row.get_text(), old)
             if bad:
                 self.alert("Can't use that", bad)
                 if old is not None: row.set_text(old[1])
@@ -1259,6 +1266,11 @@ class Win(Adw.ApplicationWindow):
             g.add(new); rows.append(new)
             for key in ("setenv", "env"):
                 for v in raw_list(scope, key):
+                    if locked(key, v):
+                        r = Adw.ActionRow(title=v, subtitle=INSTALLED_NOTE, use_markup=False)
+                        r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be changed"))
+                        g.add(r); rows.append(r)
+                        continue
                     r = Adw.EntryRow(title="Variable" if key == "setenv" else "Passed through from your own environment",
                                      text=v, show_apply_button=True)
                     r.connect("apply", lambda r, old=(key, v): apply(r, old))
