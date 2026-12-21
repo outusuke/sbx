@@ -24,6 +24,9 @@ contents:
   - {src: completions/sbx.bash, dst: /usr/share/bash-completion/completions/sbx}
   - {src: completions/_sbx, dst: /usr/share/zsh/site-functions/_sbx}
   - {src: completions/sbx.fish, dst: /usr/share/fish/vendor_completions.d/sbx.fish}
+  - {src: packaging/org.sbx.Gui.desktop, dst: /usr/share/applications/org.sbx.Gui.desktop, file_info: {mode: 0644}}
+  - {src: packaging/org.sbx.Gui.svg, dst: /usr/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg, file_info: {mode: 0644}}
+  - {src: packaging/sbx-install.desktop, dst: /usr/share/applications/sbx-install.desktop, file_info: {mode: 0644}}
   - {src: LICENSE, dst: /usr/share/doc/sbx/copyright}
 
 # Package names differ per distro. nfpm writes no optdepends for Arch, so only the hard deps go there.

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=sbx
+GenericName=Sandbox Settings
+Comment=Edit the settings of programs run in the sbx sandbox
+Exec=/usr/bin/sbx-gui
+Icon=org.sbx.Gui
+Terminal=false
+StartupNotify=true
+Categories=System;Settings;Security;GTK;
+Keywords=sandbox;bubblewrap;firejail;permissions;

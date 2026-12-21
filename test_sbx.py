@@ -3964,6 +3964,22 @@ class Hostile(unittest.TestCase):
         missing = [w for w in wanted if not os.path.exists(f"{HERE}/{w}")]
         self.assertEqual(missing, [], "the README installs files that are not in the repo")
 
+    def test_the_packaged_desktop_files_match_what_the_commands_write(self):
+        S = load_sbx()
+        with open(f"{HERE}/sbx-gui") as f: gui = f.read()
+        entry = re.search(r'^MENU_ENTRY = """(.*?)"""', gui, re.S | re.M).group(1).replace("@EXEC@", "/usr/bin/sbx-gui")
+        svg = re.search(r'^MENU_SVG = """(.*?)"""', gui, re.S | re.M).group(1)
+        want = {"org.sbx.Gui.desktop": entry, "org.sbx.Gui.svg": svg}
+        for name, text in want.items():
+            with open(f"{HERE}/packaging/{name}") as f: self.assertEqual(f.read(), text, name)
+        with open(f"{HERE}/packaging/sbx-install.desktop") as f: inst = f.read()
+        self.assertIn("Exec=/usr/bin/sbx install --notify %f\n", inst)
+        self.assertIn("MimeType=" + ";".join(S["INSTALLER_MIMES"]) + ";\n", inst)       # a new type there means a new line in the file
+        self.assertIn("X-Sbx-Installer=true", inst)
+        with open(f"{HERE}/packaging/nfpm.yaml") as f: spec = f.read()
+        for dst in ("/usr/share/applications/org.sbx.Gui.desktop", "/usr/share/icons/hicolor/scalable/apps/org.sbx.Gui.svg", "/usr/share/applications/sbx-install.desktop"):
+            self.assertIn(dst, spec)
+
     def test_the_installable_file_is_exactly_what_src_builds(self):
         r = subprocess.run([sys.executable, f"{HERE}/build.py", "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
