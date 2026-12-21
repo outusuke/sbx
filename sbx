@@ -2655,6 +2655,7 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "sbx uninstall [--yes] [--trash] NAME    remove a program made by sbx install, with its link and menu entry; --trash moves its folder to the Trash (its private home stays; see sbx clean)\n"
          "sbx appimage on|off|status [--yes] [--force]  advanced, opt-in: start every AppImage you run in sbx, for the whole computer (one administrator prompt; needs unsquashfs)\n"
          "sbx appimage compressed on|off|status  experimental: AppImages you install stay compressed by default (as --compressed; --unpacked overrides)\n"
+         "sbx appimage ask on|off|status|reset  with appimage on: double-clicking an AppImage offers Install or Run once (reset: ask again for every app)\n"
          "sbx open FILE                          run a downloaded program with sensible defaults (for \"Open with\")\n"
          "sbx desktop [--dry-run] [--name=NAME] [--via=PROGRAM] PATTERN | --remove PATTERN  make launchers start the program through sbx (PATTERN = an id, a glob over ids like 'myapp*', or the program it starts; --via puts PROGRAM in front of each Exec so a family shares one sandbox; --dry-run shows what would be written or removed and changes nothing)\n"
          "sbx desktop --install-opener           add \"Run in sbx\" to your file manager's Open With (--remove-opener undoes it)\n"
@@ -4443,8 +4444,37 @@ def cmd_compressed_default(a):
           "image outside the sandbox when it mounts it, so only install programs you trust. Undo with: sbx appimage compressed off")
 
 
+ASK_FLAG = f"{CONF}/appimage-ask"
+ASK_SKIP = f"{CONF}/appimage-no-ask"                                   # one empty file per app you said not to ask about again
+
+
+def ask_by_default():
+    return os.path.exists(ASK_FLAG)
+
+
+def cmd_ask_default(a):
+    if len(a) != 1 or a[0] not in ("on", "off", "status", "reset"): die("usage: sbx appimage ask on|off|status|reset")
+    skipped = sorted(os.listdir(ASK_SKIP)) if os.path.isdir(ASK_SKIP) else []
+    if a[0] == "status":
+        print(f"asking before a double-clicked AppImage runs: {'yes' if ask_by_default() else 'no'}")
+        if skipped: print(f"not asked again for: {', '.join(skipped)}")
+        return
+    if a[0] == "reset":
+        for n in skipped: os.unlink(f"{ASK_SKIP}/{n}")
+        print("asking again for every app"); return
+    if a[0] == "off":
+        try: os.unlink(ASK_FLAG)
+        except FileNotFoundError: pass
+        print("double-clicked AppImages run once without asking."); return
+    if not appimage_on(): die("this needs the handler first: sbx appimage on")
+    os.makedirs(CONF, exist_ok=True)
+    open(ASK_FLAG, "w").close()
+    print("A double-clicked AppImage now asks: Install or Run once. Terminal starts never ask. Undo with: sbx appimage ask off")
+
+
 def cmd_appimage(a):
     if a[:1] == ["compressed"]: return cmd_compressed_default(a[1:])
+    if a[:1] == ["ask"]: return cmd_ask_default(a[1:])
     yes = "--yes" in a
     force = "--force" in a
     a = [x for x in a if x not in ("--yes", "--force")]
@@ -4478,9 +4508,46 @@ def cmd_appimage(a):
     print("AppImages you run now start in sbx. Undo with: sbx appimage off")
 
 
+def has_terminal():
+    return sys.stdin.isatty() or sys.stderr.isatty()
+
+
+def should_ask(a, name):
+    """Only a double-click on an AppImage you haven't installed: a desktop and no terminal, no arguments, not from inside sbx."""
+    return bool(ask_by_default() and len(a) == 1 and name and clean(name) == name and not os.environ.get("SBX_ACTIVE") and not has_terminal()
+                and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+                and not os.path.isdir(f"{APPS}/{name}") and not os.path.exists(f"{ASK_SKIP}/{name}"))
+
+
+def ask_install_or_once(name):
+    """'install', 'once', 'always' (once, and never ask about this app again) or None (cancelled). With no dialog tool it runs once."""
+    q = f"Open {name} in sbx.\nRun once starts it from a temporary copy that is deleted afterwards. Install keeps it in ~/Apps and adds it to your app menu."
+    try:
+        if shutil.which("zenity"):
+            r = subprocess.run(["zenity", "--question", "--no-markup", "--title=" + name, "--width=420", "--text=" + q, "--ok-label=Install", "--cancel-label=Cancel",
+                                "--extra-button=Run once", "--extra-button=Run once, don't ask again"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+            if r.returncode == 0: return "install"
+            return {"Run once": "once", "Run once, don't ask again": "always"}.get(r.stdout.strip())
+        if shutil.which("kdialog"):
+            rc = subprocess.run(["kdialog", "--yesnocancel", q, "--title", name, "--yes-label", "Install", "--no-label", "Run once", "--cancel-label", "Cancel"],
+                                stdin=subprocess.DEVNULL, timeout=300).returncode
+            return {0: "install", 1: "once"}.get(rc)
+    except (OSError, subprocess.TimeoutExpired): return None
+    return "once"
+
+
 def appimage_start(a):
     if not a: die("usage: sbx-appimage FILE [args]")
     if appimage_kind(a[0]) != "2": die(f"{os.path.basename(a[0])} is not a type 2 AppImage")
+    f = os.path.abspath(a[0])
+    name = guess_name(f)
+    if should_ask(a, name):
+        choice = ask_install_or_once(name)
+        if choice is None: return
+        if choice == "install": return install_with_popup([f], f)
+        if choice == "always":
+            os.makedirs(ASK_SKIP, exist_ok=True)
+            open(f"{ASK_SKIP}/{name}", "w").close()
     run_appimage_once(a[0], a[1:])
 
 

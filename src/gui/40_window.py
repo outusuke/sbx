@@ -121,7 +121,9 @@ class Win(Adw.ApplicationWindow):
                            "Each AppImage runs from a temporary unpacked copy, like Run in sbx.")
         cz = Adw.SwitchRow(title="Keep installed AppImages compressed", subtitle="Experimental. Saves disk space; your computer reads the image outside the "
                            "sandbox, so only for programs you trust. Needs squashfuse and FUSE.")
+        ak = Adw.SwitchRow(title="Ask before opening a new AppImage", subtitle="Double-clicking one offers Install or Run once. Needs Start every AppImage in sbx.")
         ai.set_active(appimage_handler_on()); cz.set_active(os.path.exists(f"{CONF}/compressed-installs"))
+        ak.set_active(os.path.exists(f"{CONF}/appimage-ask")); ak.set_sensitive(ai.get_active())
 
         def toggle(row, handler, args, said, timeout):
             def back(): row.handler_block_by_func(handler); row.set_active(not row.get_active()); row.handler_unblock_by_func(handler)
@@ -155,8 +157,11 @@ class Win(Adw.ApplicationWindow):
 
         def on_compressed(r, _p):
             toggle(r, on_compressed, ["compressed", "on" if r.get_active() else "off"], "Installed AppImages stay compressed" if r.get_active() else "Installed AppImages are unpacked", 20)
-        ai.connect("notify::active", on_appimage); cz.connect("notify::active", on_compressed)
-        adv.add_row(ai); adv.add_row(cz)
+        def on_ask(r, _p):
+            toggle(r, on_ask, ["ask", "on" if r.get_active() else "off"], "Double-clicked AppImages ask first" if r.get_active() else "Double-clicked AppImages run once", 20)
+        ai.connect("notify::active", on_appimage); cz.connect("notify::active", on_compressed); ak.connect("notify::active", on_ask)
+        ai.connect("notify::active", lambda r, _p: ak.set_sensitive(r.get_active()))
+        adv.add_row(ai); adv.add_row(ak); adv.add_row(cz)
         ag.add(adv)
         page.add(ag)
         rg = Adw.PreferencesGroup()

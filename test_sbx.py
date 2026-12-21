@@ -2537,6 +2537,47 @@ class Units(unittest.TestCase):
             S["appimage_start"]([img, "--x", "y"]); S["run_appimage_once"].assert_called_once_with(img, ["--x", "y"])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["appimage_start"]([f"{self.tmp}/missing"])
 
+    def test_a_double_clicked_appimage_asks_install_or_run_once(self):
+        S = self.S
+        conf = f"{self.tmp}/conf"; os.makedirs(conf)
+        img = f"{self.tmp}/Foo-1.AppImage"
+        with open(img, "wb") as f: f.write(b"\x7fELF" + b"\0" * 4 + b"AI\x02" + b"\0" * 60)
+        patch = {"CONF": conf, "ASK_FLAG": f"{conf}/appimage-ask", "ASK_SKIP": f"{conf}/appimage-no-ask", "APPS": f"{self.tmp}/Apps", "has_terminal": lambda: False,
+                 "appimage_on": lambda: True, "run_appimage_once": mock.Mock(), "install_with_popup": mock.Mock(), "ask_install_or_once": mock.Mock(return_value="once")}
+        with mock.patch.dict(S, patch), mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0", "SBX_ACTIVE": ""}):
+            ask, once, inst = S["ask_install_or_once"], S["run_appimage_once"], S["install_with_popup"]
+            S["appimage_start"]([img]); ask.assert_not_called(); once.assert_called_once()
+            with contextlib.redirect_stdout(io.StringIO()): S["cmd_appimage"](["ask", "on"])
+            once.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once_with("foo"); once.assert_called_once()
+            ask.return_value = "install"; once.reset_mock(); S["appimage_start"]([img]); inst.assert_called_once_with([img], img); once.assert_not_called()
+            ask.return_value = None; inst.reset_mock(); S["appimage_start"]([img]); once.assert_not_called(); inst.assert_not_called()
+            for why, args, extra in (("arguments", [img, "x"], {}), ("a terminal", [img], {"has_terminal": lambda: True}), ("an installed app", [img], {})):
+                if why == "an installed app": os.makedirs(f"{self.tmp}/Apps/foo")
+                ask.reset_mock()
+                with mock.patch.dict(S, extra): S["appimage_start"](args)
+                ask.assert_not_called()
+            os.rmdir(f"{self.tmp}/Apps/foo")
+            ask.return_value = "always"; ask.reset_mock(); once.reset_mock(); S["appimage_start"]([img]); once.assert_called_once()
+            ask.reset_mock(); S["appimage_start"]([img]); ask.assert_not_called()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): S["cmd_appimage"](["ask", "status"]); S["cmd_appimage"](["ask", "reset"])
+            self.assertIn("not asked again for: foo", out.getvalue())
+            ask.reset_mock(); S["appimage_start"]([img]); ask.assert_called_once()
+        with mock.patch.dict(S, patch), mock.patch.dict(S, {"appimage_on": lambda: False}), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            S["cmd_appimage"](["ask", "on"])
+
+    def test_the_install_or_run_once_dialog(self):
+        S = self.S
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        with mock.patch.object(S["subprocess"], "run", run), mock.patch.object(S["shutil"], "which", lambda t: t if t == "zenity" else None):
+            self.assertEqual(S["ask_install_or_once"]("Foo"), "install")
+            for out, want in (("Run once\n", "once"), ("Run once, don't ask again\n", "always"), ("", None)):
+                run.return_value = subprocess.CompletedProcess([], 1, out, ""); self.assertEqual(S["ask_install_or_once"]("Foo"), want)
+        with mock.patch.object(S["subprocess"], "run", run), mock.patch.object(S["shutil"], "which", lambda t: t if t == "kdialog" else None):
+            for rc, want in ((0, "install"), (1, "once"), (2, None)):
+                run.return_value = subprocess.CompletedProcess([], rc, "", ""); self.assertEqual(S["ask_install_or_once"]("Foo"), want)
+        with mock.patch.object(S["shutil"], "which", lambda t: None): self.assertEqual(S["ask_install_or_once"]("Foo"), "once", "no dialog: run once, as before")
+
     def test_appimage_is_documented_and_completed(self):
         with open(f"{HERE}/sbx.1") as f: man = f.read()
         with open(f"{HERE}/README.md") as f: readme = f.read()
