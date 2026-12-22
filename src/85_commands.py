@@ -760,7 +760,7 @@ def menu_name(name, root):
     words = re.split(r"[-_]+", re.sub(r"(?i)x86[-_]64", "", name))
     noise = r"(?i)linux|gnu|x86|x64|amd64|arm64|aarch64|i[36]86|64bit|portable|appimage|v?\d+(\.\d+)+"
     tidy = " ".join(w[:1].upper() + w[1:] for w in words if w and not re.fullmatch(noise, w)) or name
-    own = "".join(c for c in app_identity(root) if c.isprintable()).removesuffix(" (sbx)").strip()[:60]
+    own = re.sub(r" \(sbx\)$", "", "".join(c for c in app_identity(root) if c.isprintable())).strip()[:60]
     taken = set()
     for d in [user_launchers()] + [f"{d}/applications" for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d]:
         for p in glob.glob(f"{glob.escape(d)}/*.desktop"):
