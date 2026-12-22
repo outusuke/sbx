@@ -95,7 +95,7 @@ SBX_VERSION = ""          # learned from `sbx schema`, so it is never a second c
 PRESET_VALUES = {}        # limits preset -> the memory, cpu and io it sets on this machine; learned from `sbx schema`
 CONTROLLERS = None        # the cgroup controllers your systemd user session manages (None: sbx can't tell); learned from `sbx schema`
 GROUP_INFO = {"What can this program use?": "Changes apply the next time the program starts. Everything else on your computer stays hidden from it."}      # a line under a group's title
-ADVANCED = ("portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
+ADVANCED = ("portal_file_chooser", "portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
 SWITCHES = {k: (t, s, d) for _, rows in GROUPS for k, t, s, d in rows}
 SHORT = {"net": "network", "net_private": "this computer private", "wayland": "Wayland", "wayland_strict": "strict Wayland", "x11": "X11", "gpu": "graphics", "gpu_render_only": "render-only graphics",
          "sound": "sound", "portals": "portals", "private": "private home", "hostname": "hostname", "privacy": "real name hidden", "userns": "user namespaces", "mount_api": "nested sandboxes", "allow_32bit": "32-bit programs",
@@ -2020,7 +2020,7 @@ class Win(Adw.ApplicationWindow):
                 if box is None: g.add(r)
                 else:
                     if box not in boxes:
-                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK_USE_PORTAL" if key in ADVANCED else "", use_markup=False)
+                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="File chooser, notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK_USE_PORTAL" if key in ADVANCED else "", use_markup=False)
                         g.add(boxes[box])
                     boxes[box].add_row(r); holder[key] = boxes[box]
                     if key not in ADVANCED:
@@ -2369,7 +2369,7 @@ class Win(Adw.ApplicationWindow):
 
     def gtk_row(self, scope, page_rows):
         # not desktop-specific: GNOME and KDE both need the portal dialog to see host files
-        sub = "GTK 3 only: use your desktop's file and print dialogs. Automatic sets it unless your cursor size is 0, which would crash GTK."
+        sub = "GTK 3 only: use your desktop's file and print dialogs. Automatic sets it unless the file chooser portal is off or your cursor size is 0, which would crash GTK."
         row = Adw.ComboRow(title="GTK_USE_PORTAL", subtitle=sub, model=Gtk.StringList.new([t for _, t in GTK_CHOICES]), use_markup=False)
         undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
         row.add_suffix(undo)
