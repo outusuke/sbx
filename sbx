@@ -2186,6 +2186,9 @@ def build(prog, args, live=False, o=None):
         else: env[k] = v
     # without APPIMAGE some programs save next to their binary, which is read-only
     if "APPDIR" in env: env.setdefault("APPIMAGE", f"{HOME}/{name}.AppImage")
+    bundle, appimage = bundle_dir(real), env.get("APPIMAGE")
+    # the AppImage runtime we skip is what would have used X.AppImage.home; only while its folder is shared
+    if bundle and appimage and cwd == os.path.dirname(bundle) and os.path.isdir(f"{appimage}.home"): env["HOME"] = f"{appimage}.home"
     for k, v in env.items(): a += ["--setenv", k, v]
     shared = [p for p, _ in shares]
     if live and cfg["portals"]:

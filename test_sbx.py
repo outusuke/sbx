@@ -3246,6 +3246,22 @@ class Install(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [])
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0]); self.assertFalse(os.path.exists(app))
 
+    def test_a_bundled_appimage_uses_its_portable_home(self):
+        app = f"{self.home}/Apps/ship"
+        archive = self.bundle()
+        os.makedirs(f"{self.dl}/ship/ship.appimage.home/.config")
+        subprocess.run(["tar", "-cf", archive, "-C", f"{self.dl}/ship", "."], check=True)
+        self.assertIsNone(self.call("cmd_install", archive)[0])
+
+        def home_inside():
+            with contextlib.redirect_stderr(io.StringIO()):
+                cmd = self.S["build"](f"{app}/.sbx-appimage/AppRun", [], False, {"name": "ship"})[1]
+            return [cmd[i + 2] for i, x in enumerate(cmd[:-2]) if x == "--setenv" and cmd[i + 1] == "HOME"]
+        self.assertEqual(home_inside(), [f"{app}/ship.appimage.home"])
+        with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: conf = f.read()
+        with open(f"{self.home}/.config/sbx/apps/ship.conf", "w") as f: f.write(conf.replace("folder=1", "folder=0"))
+        self.assertEqual(home_inside(), [self.home])
+
     def test_a_bundled_appimage_alone_gets_no_write_access(self):
         self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
         with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: self.assertNotIn("folder=1", f.read())
