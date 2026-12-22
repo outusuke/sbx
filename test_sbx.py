@@ -3831,7 +3831,9 @@ class Install(unittest.TestCase):
         self.assertEqual(f("starship-linux", root), "Starship")
         os.makedirs(f"{self.home}/.local/share/applications")
         with open(f"{self.home}/.local/share/applications/other.desktop", "w") as fh: fh.write("[Desktop Entry]\nName=Starship\n")
+        said = []; self.S["warn"] = said.append
         self.assertEqual(f("starship-barnard", root), "Starship Barnard")
+        self.assertIn("already called 'Starship'", said[0])
         self.assertEqual(f("starship", root), "Starship (sbx)")
 
     def test_install_writes_the_icon_into_the_menu_entry(self):

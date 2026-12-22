@@ -3696,7 +3696,9 @@ def menu_name(name, root):
             m = re.search(r"^Name=(.+)$", launcher_text(p), re.M)
             if m: taken.add(m[1].strip().casefold())
     # a download must not pass for another menu entry by taking its name
-    return next((n for n in (own, tidy) if n and n.casefold() not in taken), f"{tidy} (sbx)")
+    shown = next((n for n in (own, tidy) if n and n.casefold() not in taken), f"{tidy} (sbx)")
+    if own and own.casefold() in taken: warn(f"another menu entry is already called '{own}', so this one is '{shown}'")
+    return shown
 
 
 def write_install_launcher(name, main, me):
