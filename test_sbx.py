@@ -3280,6 +3280,26 @@ class Install(unittest.TestCase):
         self.assertEqual(self.call("cmd_install", f"{self.dl}/bad.7z")[0], 1)
         self.assertEqual(os.listdir(f"{self.home}/Apps"), [])
 
+    def test_a_bundled_appimage_follows_the_compress_setting(self):
+        self.fuse_or_skip(); S = self.S; app = f"{self.home}/Apps/ship"; img = f"{self.home}/Apps/.images/ship.AppImage"
+        S["image_tools"] = self.real_image_tools
+        os.makedirs(f"{self.home}/.config/sbx"); open(S["COMPRESS_FLAG"], "w").close()
+        code, out, err = self.call("cmd_install", self.bundle())
+        self.assertIsNone(code, err)
+        self.assertTrue(os.path.isfile(img)); self.assertFalse(os.path.exists(f"{app}/ship.appimage"))
+        self.assertEqual(os.listdir(f"{app}/.sbx-appimage"), [])
+        held = S["mount_image"]("ship")
+        self.assertTrue(os.path.isfile(f"{app}/.sbx-appimage/AppRun"))
+        S["release_image"]("ship", held)
+        self.assertFalse(S["is_mounted"](f"{app}/.sbx-appimage"))
+        os.rmdir(f"{app}/.sbx-appimage"); os.symlink(self.tmp, f"{app}/.sbx-appimage")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit): S["mount_image"]("ship")
+        os.unlink(f"{app}/.sbx-appimage")
+        kept = []
+        S["move_to_trash"] = lambda p: kept.extend(os.listdir(p))
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "--trash", "ship")[0])
+        self.assertIn("ship.appimage", kept); self.assertFalse(os.path.exists(img))
+
     def test_a_bundled_appimage_alone_gets_no_write_access(self):
         self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
         with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: self.assertNotIn("folder=1", f.read())

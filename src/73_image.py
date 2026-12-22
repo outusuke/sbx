@@ -51,9 +51,11 @@ def compressed_name(prog):
 
 
 def mount_image(name):
-    """Mount NAME's image on ~/Apps/NAME if it isn't, and keep a shared lock until release_image. Returns the lock file."""
-    d, mnt, img = f"{APPS}/.images", f"{APPS}/{name}", installed_image(name)
+    """Mount NAME's image on its mount point if it isn't, and keep a shared lock until release_image. Returns the lock file."""
+    d, mnt, img = f"{APPS}/.images", image_mount(name), installed_image(name)
     if not img: die(f"the compressed image of {name} is gone; install it again")
+    # the program can write to the folder a bundled mount point sits in, so never follow a link there
+    if os.path.islink(f"{APPS}/{name}") or os.path.islink(mnt): die(f"{tilde(mnt)} is a link; not mounting there")
     with open(f"{d}/{name}.mount", "a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         if is_mounted(mnt):
@@ -78,15 +80,15 @@ def release_image(name, users):
             with open(f"{APPS}/.images/{name}.users", "a") as u:
                 try: fcntl.flock(u, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError: return                                       # another sbx run still uses it
-                fuse_unmount(f"{APPS}/{name}")
+                fuse_unmount(image_mount(name))
     except OSError:
         pass
 
 
 def drop_image(name):
     """Unmount NAME's image and delete it with its lock files."""
-    mnt = f"{APPS}/{name}"
-    if is_mounted(mnt): fuse_unmount(mnt)
+    for mnt in (f"{APPS}/{name}/{BUNDLE}", f"{APPS}/{name}"):
+        if not os.path.islink(mnt) and is_mounted(mnt): fuse_unmount(mnt)
     for ext in ("AppImage", "sqfs", "mount", "users"):
         try: os.unlink(f"{APPS}/.images/{name}.{ext}")
         except OSError: pass

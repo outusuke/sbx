@@ -188,6 +188,10 @@ def installed_image(name):
     return img if img and img.startswith("/") and os.path.isfile(img) else None
 
 
+def image_mount(name):
+    return f"{APPS}/{name}/{BUNDLE}" if installed_value(name, "bundle") else f"{APPS}/{name}"
+
+
 def installed_launcher(name):
     """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run.
     A compressed install counts as there while its image is, mounted or not."""

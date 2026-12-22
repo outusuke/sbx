@@ -1490,6 +1490,10 @@ def installed_image(name):
     return img if img and img.startswith("/") and os.path.isfile(img) else None
 
 
+def image_mount(name):
+    return f"{APPS}/{name}/{BUNDLE}" if installed_value(name, "bundle") else f"{APPS}/{name}"
+
+
 def installed_launcher(name):
     """The launcher file that `sbx install` recorded for NAME, or None. It has no execute bit; sbx sets it for the run.
     A compressed install counts as there while its image is, mounted or not."""
@@ -2429,9 +2433,11 @@ def compressed_name(prog):
 
 
 def mount_image(name):
-    """Mount NAME's image on ~/Apps/NAME if it isn't, and keep a shared lock until release_image. Returns the lock file."""
-    d, mnt, img = f"{APPS}/.images", f"{APPS}/{name}", installed_image(name)
+    """Mount NAME's image on its mount point if it isn't, and keep a shared lock until release_image. Returns the lock file."""
+    d, mnt, img = f"{APPS}/.images", image_mount(name), installed_image(name)
     if not img: die(f"the compressed image of {name} is gone; install it again")
+    # the program can write to the folder a bundled mount point sits in, so never follow a link there
+    if os.path.islink(f"{APPS}/{name}") or os.path.islink(mnt): die(f"{tilde(mnt)} is a link; not mounting there")
     with open(f"{d}/{name}.mount", "a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         if is_mounted(mnt):
@@ -2456,15 +2462,15 @@ def release_image(name, users):
             with open(f"{APPS}/.images/{name}.users", "a") as u:
                 try: fcntl.flock(u, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError: return                                       # another sbx run still uses it
-                fuse_unmount(f"{APPS}/{name}")
+                fuse_unmount(image_mount(name))
     except OSError:
         pass
 
 
 def drop_image(name):
     """Unmount NAME's image and delete it with its lock files."""
-    mnt = f"{APPS}/{name}"
-    if is_mounted(mnt): fuse_unmount(mnt)
+    for mnt in (f"{APPS}/{name}/{BUNDLE}", f"{APPS}/{name}"):
+        if not os.path.islink(mnt) and is_mounted(mnt): fuse_unmount(mnt)
     for ext in ("AppImage", "sqfs", "mount", "users"):
         try: os.unlink(f"{APPS}/.images/{name}.{ext}")
         except OSError: pass
@@ -4278,7 +4284,6 @@ def cmd_install(a):
     appimage = appimage_kind(src) if os.path.isfile(src) else None
     if appimage == "1": die("type 1 AppImages are not supported")
     if compressed and unpacked: die("--compressed and --unpacked exclude each other")
-    if compressed and not appimage: die("--compressed works with an AppImage only")
     if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
     if appimage and not compressed and not shutil.which("unsquashfs"): die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
     name = rest[1] if len(rest) == 2 else guess_name(src)
@@ -4338,7 +4343,9 @@ def cmd_install(a):
     os.makedirs(APPS, exist_ok=True)
     from_dir = os.path.isdir(src)
     tmp = new = look = inner = None
-    companions = False
+    companions = packed = False
+    ask_packed = compressed and not appimage
+    if ask_packed: compressed = False      # decided once we know the archive or folder holds an AppImage
     placed = False                                                          # until then an older install must survive a failure
 
     def remove_old():
@@ -4369,12 +4376,22 @@ def cmd_install(a):
             if re.search(r"[\x00-\x1f\x7f]", rel): die("the AppImage's file name has control characters; rename it")     # it goes into the settings file
             if os.path.lexists(f"{root}/{BUNDLE}"): die(f"the folder already holds {BUNDLE}; remove it first")
             companions = len(os.listdir(root)) > 1
+            wanted = ask_packed or (replace and bool(installed_image(name))) or (not replace and compressed_by_default())
+            packed = wanted and not unpacked and not image_tools()
             look = tempfile.mkdtemp(prefix=".appimage.", dir=APPS)
-            unpack_appimage(f"{root}/{rel}", look)
-            if not os.path.lexists(f"{look}/root/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
-            bad = link_escapes(f"{look}/root")
-            if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, look + '/root')}); not installing it")
+            image = f"{look}/root"
+            if packed:
+                off = appimage_offset(f"{root}/{rel}")
+                os.mkdir(image); mount_squashfs(f"{root}/{rel}", image, off)
+            else: unpack_appimage(f"{root}/{rel}", look)
+            try:
+                if not os.path.lexists(f"{image}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
+                bad = link_escapes(image)
+                if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, image)}); not installing it")
+            finally:
+                if packed: fuse_unmount(image)
             inner, rel = rel, f"{BUNDLE}/AppRun"
+        elif ask_packed: die("--compressed works with an AppImage only")
         ident = app_identity(root) if appimage else ""
         if appimage and replace:
             old = installed_value(name, "appname") or app_identity(dest)
@@ -4409,9 +4426,17 @@ def cmd_install(a):
         shared = dest
         if inner:
             shared = f"{dest}/{BUNDLE}"
-            os.rename(f"{look}/root", shared); os.rmdir(look)
+            if packed:
+                os.makedirs(f"{APPS}/.images", exist_ok=True)
+                mode = os.stat(f"{dest}/{inner}").st_mode
+                os.mkdir(shared)
+                os.rename(f"{dest}/{inner}", f"{APPS}/.images/{name}.AppImage"); os.chmod(f"{APPS}/.images/{name}.AppImage", 0o600)
+                mount_squashfs(f"{APPS}/.images/{name}.AppImage", shared, off)
+                os.rmdir(f"{look}/root")
+            else: os.rename(f"{look}/root", shared)
+            os.rmdir(look)
         main = f"{dest}/{rel}"
-        if compressed:
+        if compressed or packed:
             print("the program stays in a compressed image, mounted while it runs")
         elif elf_interpreter(main):
             os.chmod(main, os.stat(main).st_mode & ~0o111)
@@ -4420,7 +4445,8 @@ def cmd_install(a):
             warn(f"{rel} keeps its execute bit: sbx can only start a program without it if it is a dynamically linked ELF file")
         os.makedirs(INSTALLED, exist_ok=True)
         stamp = archive_stamp(src)
-        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.AppImage\noffset={off}\n" if compressed else "")
+        with open(f"{INSTALLED}/{name}", "w") as f: f.write(main + "\n" + (stamp + "\n" if stamp else "") + (f"image={APPS}/.images/{name}.AppImage\noffset={off}\n" if compressed or packed else "")
+                                                     + (f"bundle={inner}\n" if packed else "")
                                                      + (f"origin={os.path.abspath(src)}\n" if compressed and "\n" not in src else "")
                                                      + (f"appname={ident}\n" if ident else ""))
         if fix == "fresh" or not os.path.exists(conf):
@@ -4436,7 +4462,7 @@ def cmd_install(a):
         if (appimage or inner) and ensure_setenv(conf, "APPDIR", shared): print(f"added setenv=APPDIR={shared} to {tilde(conf)} (AppImages look for it)")
         if inner:
             ensure_setenv(conf, "APPIMAGE", f"{dest}/{inner}")
-            os.chmod(f"{dest}/{inner}", os.stat(f"{dest}/{inner}").st_mode & ~0o111)
+            if not packed: os.chmod(f"{dest}/{inner}", os.stat(f"{dest}/{inner}").st_mode & ~0o111)
         if companions:
             with open(conf) as f: text = f.read()
             if not re.search(r"^folder\s*=", text, re.M):
@@ -4445,6 +4471,7 @@ def cmd_install(a):
         if want_link: cmd_link([name])
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
+        if packed: fuse_unmount(shared)
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
         if compressed:
             fuse_unmount(dest)
@@ -4460,8 +4487,14 @@ def cmd_install(a):
         remove_icons(name)
         if want_link and is_sbx_link(link): os.unlink(link)
         if compressed: drop_image(name)
+        if packed:
+            img = f"{APPS}/.images/{name}.AppImage"
+            if is_mounted(f"{dest}/{BUNDLE}"): fuse_unmount(f"{dest}/{BUNDLE}")
+            if os.path.isfile(img): os.rename(img, f"{dest}/{inner}"); os.chmod(f"{dest}/{inner}", mode)
+            drop_image(name)
         if inner:
-            for d in (look, f"{dest}/{BUNDLE}"): shutil.rmtree(d, ignore_errors=True)
+            for d in (look, f"{dest}/{BUNDLE}"):
+                if not is_mounted(d): shutil.rmtree(d, ignore_errors=True)
         try:
             if from_dir: shutil.move(dest, src)                         # a folder goes back where it came from
             else: shutil.rmtree(dest, ignore_errors=True)
@@ -4503,7 +4536,15 @@ def cmd_uninstall(a):
         if input(f"{'Move to the Trash' if trash and inside else 'Delete'} {tilde(dest) if inside else 'the install record'} of '{name}', its link and its menu entry? Its private home stays. [y/N] ").strip().lower() not in ("y", "yes"):
             die("nothing deleted", 0)
     image = installed_image(name)
-    if image:
+    bundled = installed_value(name, "bundle")
+    if image and bundled and os.path.isdir(dest) and not os.path.islink(dest):
+        # the AppImage goes back among its files, then leaves with the folder
+        if is_mounted(image_mount(name)): fuse_unmount(image_mount(name))
+        back = f"{dest}/{os.path.basename(bundled)}"
+        while os.path.lexists(back): back += ".sbx"
+        os.rename(image, back)
+        drop_image(name)
+    elif image:
         if is_mounted(dest): fuse_unmount(dest)
         note = trash_image(name)
         drop_image(name)
