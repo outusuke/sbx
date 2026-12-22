@@ -117,7 +117,7 @@ LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%",
 LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids", "io": "io"}      # replaced by sbx's own table, see load_schema
 PRESET_CHOICES = (("", "Custom"), ("light", "Light"), ("balanced", "Balanced"), ("heavy", "Heavy"))
 IO_CHOICES = (("", "No limit"), ("low", "Low"), ("normal", "Normal"), ("high", "High"))
-GTK_CHOICES = (("auto", "Automatic"), ("1", "Always"), ("0", "Never"))
+GTK_CHOICES = (("auto", "Automatic"), ("1", "Set"), ("0", "Unset"))
 HINT_LISTS = ("setenv", "own", "talk")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
 # The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
@@ -2019,7 +2019,7 @@ class Win(Adw.ApplicationWindow):
                 if box is None: g.add(r)
                 else:
                     if box not in boxes:
-                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK file dialog" if key in ADVANCED else "", use_markup=False)
+                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="Notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK_USE_PORTAL" if key in ADVANCED else "", use_markup=False)
                         g.add(boxes[box])
                     boxes[box].add_row(r); holder[key] = boxes[box]
                     if key not in ADVANCED:
@@ -2368,8 +2368,8 @@ class Win(Adw.ApplicationWindow):
 
     def gtk_row(self, scope, page_rows):
         # not desktop-specific: GNOME and KDE both need the portal dialog to see host files
-        sub = "Lets GTK 3 apps open your desktop's file dialog. Automatic turns this off only if your cursor size is 0, which would crash them."
-        row = Adw.ComboRow(title="GTK file dialog", subtitle=sub, model=Gtk.StringList.new([t for _, t in GTK_CHOICES]), use_markup=False)
+        sub = "GTK 3 only: use your desktop's file and print dialogs. Automatic sets it unless your cursor size is 0, which would crash GTK."
+        row = Adw.ComboRow(title="GTK_USE_PORTAL", subtitle=sub, model=Gtk.StringList.new([t for _, t in GTK_CHOICES]), use_markup=False)
         undo = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"], tooltip_text="Use the default again")
         row.add_suffix(undo)
         values = [v for v, _ in GTK_CHOICES]

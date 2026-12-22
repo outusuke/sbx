@@ -417,8 +417,12 @@ GTK and Qt programs are told to use the file chooser portal (GTK_USE_PORTAL=1, Q
 unless you set or pass through those variables yourself.
 .TP
 .BR \-\-gtk\-portal= auto | 1 | 0
-Whether GTK programs are told to use the file chooser portal (GTK_USE_PORTAL=1; needs
+Whether GTK_USE_PORTAL=1 is set (needs
 .BR \-\-portals ).
+Only GTK 3 reads it: it then uses the desktop's file and print dialogs and takes its desktop settings from the portal.
+A program that draws its own file chooser is not affected, and neither is GTK 4, which uses the portals by itself.
+.B sbx\-gui
+has no row for this setting.
 auto, the default and what no setting means, sets it except when the cursor size in your desktop settings is 0, which crashes
 GTK; sbx then leaves it unset and prints one line saying why. 1 and 0 force it on or off. Qt programs are not affected. Also the
 setting

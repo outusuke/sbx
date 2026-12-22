@@ -96,7 +96,7 @@ LIMIT_PATTERNS = {"memory": r"\d+[KMGT]?|\d+%", "tasks": r"\d+", "cpu": r"\d+%",
 LIMIT_CONTROLLER = {"memory": "memory", "cpu": "cpu", "tasks": "pids", "io": "io"}      # replaced by sbx's own table, see load_schema
 PRESET_CHOICES = (("", "Custom"), ("light", "Light"), ("balanced", "Balanced"), ("heavy", "Heavy"))
 IO_CHOICES = (("", "No limit"), ("low", "Low"), ("normal", "Normal"), ("high", "High"))
-GTK_CHOICES = (("auto", "Automatic"), ("1", "Always"), ("0", "Never"))
+GTK_CHOICES = (("auto", "Automatic"), ("1", "Set"), ("0", "Unset"))
 HINT_LISTS = ("setenv", "own", "talk")        # lists a suggestion may add to
 ENV_PROTECTED = ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "SBX_ACTIVE")    # same as in sbx: env= and setenv= can't touch these
 # The window edits whitelist, read_only, setenv, env, talk and own; allow_syscall and the limits stay in the settings file (other lines are kept as they are).
