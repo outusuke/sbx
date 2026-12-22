@@ -4732,6 +4732,31 @@ class Gui(unittest.TestCase):
         self.G = ns
         self.S = load_sbx()
 
+    def test_program_icons_come_from_menu_entries(self):
+        G = self.G; share = f"{self.tmp}/share"
+        def entry(d, name, text):
+            os.makedirs(f"{d}/applications", exist_ok=True)
+            with open(f"{d}/applications/{name}.desktop", "w") as f: f.write("[Desktop Entry]\nType=Application\n" + text)
+        entry(share, "org.mozilla.firefox", "Name=Firefox Web Browser\nIcon=firefox\nExec=firefox %u\n")
+        entry(share, "script-app", "Name=Script\nIcon=script\nExec=python3 /opt/x.py\n")
+        entry(f"{G['HOME']}/.local/share", "game", "X-Sbx-Sandboxed=true\nName=game (sbx)\nIcon=/opt/game.png\nExec=/usr/bin/sbx --name=game /x/run\n")
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": share}): apps = G["desktop_apps"]()
+        self.assertEqual(apps["firefox"], ("firefox", "Firefox Web Browser"))
+        self.assertEqual(apps["game"], ("/opt/game.png", "game"))
+        self.assertNotIn("python3", apps)
+
+    def test_the_program_search_shows_only_matching_rows(self):
+        G = self.G; a, b, idle, ex = (mock.MagicMock() for _ in range(4))
+        win = mock.MagicMock(); win.query = "web"; win.others_open = False
+        win.hits = [(a, "firefox", "firefox firefox web browser"), (b, "gimp", "gimp")]
+        win.extras, win.idle_rows, win.others = [], [idle], (ex, ["gimp"], False)
+        G["Win"].filter_programs(win)
+        self.assertEqual(win.matches, ["firefox"])
+        a.set_visible.assert_called_with(True); b.set_visible.assert_called_with(False)
+        idle.set_visible.assert_called_with(False); ex.set_visible.assert_called_with(False)
+        win.query = ""; G["Win"].filter_programs(win)
+        b.set_visible.assert_called_with(True); ex.set_expanded.assert_called_with(False)
+
     def test_the_window_reads_the_program_of_a_launcher_made_with_an_app_id(self):
         lp = self.G["launcher_program"]
         self.assertEqual(lp("[Desktop Entry]\nExec=/usr/local/bin/sbx --app-id=my-app /usr/bin/x %U\n"), "x")

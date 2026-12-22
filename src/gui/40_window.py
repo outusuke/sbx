@@ -83,6 +83,7 @@ class Win(Adw.ApplicationWindow):
 
     # -- main page --
     def main_page(self):
+        self.query, self.matches, self.icons = "", [], {}
         page = Adw.PreferencesPage()
         mg = Adw.PreferencesGroup()
         packaged = os.path.isfile(PACKAGED_MENU)
@@ -169,6 +170,7 @@ class Win(Adw.ApplicationWindow):
         rbtn.connect("clicked", lambda *_: self.reset_all())
         rg.add(rbtn)
         page.add(rg)
+        self.extras = [mg, bg, ag, rg]
         self.fill_apps()
         add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add a program")
         add.connect("clicked", lambda *_: self.add_program())
@@ -180,7 +182,70 @@ class Win(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append("About sbx", "win.about")
         main_menu = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True, tooltip_text="Main menu")
-        return self.page("sbx", page, [main_menu, ts], banner=self.pending_banner, start=[add])
+        searchbar, find = self.program_search()
+        pg = self.page("sbx", page, [main_menu, ts], banner=searchbar, start=[add, find])
+        pg.get_child().add_top_bar(self.pending_banner)
+        searchbar.set_key_capture_widget(pg)                       # typing anywhere on the list starts a search
+        keys = Gtk.ShortcutController()
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>f"),
+                                       action=Gtk.CallbackAction.new(lambda *_: find.set_active(True) or True)))
+        pg.add_controller(keys)
+        return pg
+
+    def program_search(self):
+        search = Gtk.SearchEntry(placeholder_text="Search programs", hexpand=True)
+        bar = Gtk.SearchBar(child=search, show_close_button=False)
+        bar.connect_entry(search)
+        find = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Search programs (Ctrl+F)")
+
+        def toggled(b):
+            bar.set_search_mode(b.get_active())
+            if b.get_active(): search.grab_focus()
+
+        def mode(*_):
+            find.set_active(bar.get_search_mode())
+            if not bar.get_search_mode(): search.set_text("")
+
+        def changed(*_):
+            self.query = search.get_text().strip()
+            self.filter_programs()
+
+        def first(*_):
+            changed()                                              # Enter can beat the delayed search-changed
+            if not self.query or not self.matches: return
+            q = self.query.casefold()
+            self.open(next((n for n in self.matches if n.casefold().startswith(q)), self.matches[0]))
+        find.connect("toggled", toggled)
+        bar.connect("notify::search-mode-enabled", mode)
+        search.connect("search-changed", changed)
+        search.connect("activate", first)
+        return bar, find
+
+    def filter_programs(self):
+        words = self.query.casefold().split()
+        self.matches = []
+        for row, name, hay in self.hits:
+            hit = all(w in hay for w in words)
+            row.set_visible(hit)
+            if hit: self.matches.append(name)
+        for w in self.extras + self.idle_rows: w.set_visible(not words)
+        if self.others:
+            ex, names, open_without_setup = self.others
+            ex.set_visible(not words or any(n in self.matches for n in names))
+            ex.set_expanded(bool(words) or self.others_open or open_without_setup)
+        missed = words and not self.matches
+        self.apps_group.set_description(GLib.markup_escape_text(f"No program matches “{self.query}”.") if missed else self.apps_hint)
+
+    def program_image(self, name):
+        icon = self.icons.get(name, ("", ""))[0]
+        if icon.startswith("/") and os.path.isfile(icon):
+            img = Gtk.Image(pixel_size=32)
+            img.set_from_file(icon)
+            return img
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        for candidate in (icon, name):
+            if candidate and theme.has_icon(candidate): return Gtk.Image(icon_name=candidate, pixel_size=32)
+        return Adw.Avatar(size=32, text=name, show_initials=True)
 
     def show_about(self):
         Adw.AboutDialog(
@@ -299,6 +364,7 @@ class Win(Adw.ApplicationWindow):
         sub = (("Waiting for your decision · " if waiting else "") + default_summary(n)) if plain else row_subtitle(n, waiting, linked, menu, show_running=False)
         r = Adw.ActionRow(title=n, subtitle=sub, activatable=True, use_markup=False)
         badge = Gtk.Label(label="Running", valign=Gtk.Align.CENTER, visible=program_running(n), css_classes=["success", "caption"])
+        r.add_prefix(self.program_image(n))
         r.add_suffix(badge)
         self.badges[n] = badge                                                    # tick keeps it up to date
         r.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
@@ -330,26 +396,36 @@ class Win(Adw.ApplicationWindow):
         self.pending_banner.set_revealed(count > 0)
         linked, menu = linked_programs(), launcher_programs()
         setup, others = program_groups()
-        self.apps_group.set_description("Select a program to change what it can access. Changes apply the next time it starts." if setup or others else
-                                        "No programs yet. Press + to add one, or just start one with sbx.")
+        self.apps_hint = ("Select a program to change what it can access. Changes apply the next time it starts." if setup or others else
+                          "No programs yet. Press + to add one, or just start one with sbx.")
+        self.apps_group.set_description(self.apps_hint)
+        self.icons = desktop_apps()
+        self.hits, self.idle_rows, self.others = [], [], None
+
+        def found(row, n):
+            self.hits.append((row, n, f"{n} {self.icons.get(n, ('', ''))[1]}".casefold()))
+            return row
         dr = Adw.ActionRow(title=DEFAULTS_TITLE, subtitle=default_summary(), activatable=True, use_markup=False)      # first, like ajail's "All apps (default)"
+        dr.add_prefix(Gtk.Image(icon_name="emblem-system-symbolic", pixel_size=16, width_request=32))
         dr.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         dr.connect("activated", lambda *_: self.open(None))
-        self.apps_group.add(dr); self.app_rows.append(dr)
+        self.apps_group.add(dr); self.app_rows.append(dr); self.idle_rows.append(dr)
         for n in setup:
-            r = self.app_row(n, n in waiting, linked, menu, True)
+            r = found(self.app_row(n, n in waiting, linked, menu, True), n)
             self.apps_group.add(r); self.app_rows.append(r)
         if others:
             ex = Adw.ExpanderRow(title=f"Only run from the terminal ({len(others)})", subtitle="No settings, link or app menu launcher yet", use_markup=False)
             ex.set_expanded(self.others_open or not setup)
-            ex.connect("notify::expanded", lambda e, _p: setattr(self, "others_open", e.get_expanded()))     # the list is rebuilt often; keep it as the person left it
+            ex.connect("notify::expanded", lambda e, _p: self.query or setattr(self, "others_open", e.get_expanded()))     # the list is rebuilt often; keep it as the person left it
             unused = unused_programs(others)
             if unused:
                 cl = Adw.ActionRow(title=f"Remove the {len(unused)} unused", subtitle="Almost no data. Their private homes are moved to the Trash", activatable=True, use_markup=False)
                 cl.connect("activated", lambda *_: self.ask_remove_unused())
-                ex.add_row(cl)
-            for n in others: ex.add_row(self.app_row(n, n in waiting, linked, menu))
+                ex.add_row(cl); self.idle_rows.append(cl)
+            for n in others: ex.add_row(found(self.app_row(n, n in waiting, linked, menu), n))
             self.apps_group.add(ex); self.app_rows.append(ex)
+            self.others = (ex, others, not setup)
+        self.filter_programs()
 
     def ask_remove_unused(self):
         names = unused_programs(program_groups()[1])

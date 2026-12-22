@@ -526,6 +526,33 @@ def desktop_args(scope, pattern, via="", dry=False):
     return [sbx_cmd(), "desktop"] + (["--dry-run"] if dry else []) + [f"--name={scope}"] + ([f"--via={via}"] if via else []) + [pattern]
 
 
+LAUNCHERS_SHARED = {"sbx", "env", "sh", "bash", "python", "python3", "java", "node", "gjs", "perl", "ruby", "wine", "electron", "flatpak", "snap", "pkexec", "sudo", "xdg-open"}
+
+
+def desktop_apps():
+    """{program name: (icon, menu name)} from the app menu entries."""
+    dirs = [d for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d]
+    best, seen = {}, set()
+    for d in [f"{HOME}/.local/share"] + dirs:
+        for path in sorted(glob.glob(f"{glob.escape(d)}/applications/*.desktop")):
+            base = os.path.basename(path)
+            if base in seen: continue
+            seen.add(base)
+            text = read_launcher(path)
+            icon = desktop_field(text, "Icon")
+            if not icon or desktop_field(text, "Type") != "Application": continue
+            ours = "X-Sbx-Sandboxed=true" in text
+            label = (desktop_field(text, "Name") or "").replace(" (sbx)", "")
+            stem = base[:-8]
+            exe = (ours and launcher_name(text)) or launcher_program(text)
+            # a file named after the program beats one that merely starts it
+            for rank, key in enumerate((stem, re.split(r"[._]", stem)[-1], None if exe in LAUNCHERS_SHARED else exe)):
+                key = program_name(key) if key else ""
+                if key and (key not in best or (rank, not ours) < best[key][0]):
+                    best[key] = ((rank, not ours), (icon, label))
+    return {k: v for k, (_rank, v) in best.items()}
+
+
 def load_schema():
     """Ask sbx which switches and secret folders exist, so this window can't drift from the command line."""
     global GROUPS, SWITCHES, SENSITIVE, LIMIT_PATTERNS, LIMIT_CONTROLLER, PRESET_VALUES, CONTROLLERS, WL_RESTRICTED, SBX_VERSION
