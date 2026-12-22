@@ -43,7 +43,7 @@ sbx \- run a program in a bubblewrap sandbox
 .br
 .B sbx desktop
 [\fB\-\-dry\-run\fR] [\fB\-\-name\fR=\fINAME\fR] [\fB\-\-via\fR=\fIPROGRAM\fR] \fIPATTERN\fR | \fB\-\-remove\fR \fIPATTERN\fR | \fB\-\-install\-opener\fR | \fB\-\-remove\-opener\fR |
-\fB\-\-install\-installer\fR | \fB\-\-remove\-installer\fR | \fB\-\-install\-menu\fR | \fB\-\-remove\-menu\fR
+\fB\-\-install\-installer\fR | \fB\-\-remove\-installer\fR | \fB\-\-install\-menu\fR | \fB\-\-remove\-menu\fR | \fB\-\-repoint\fR
 .SH DESCRIPTION
 .B sbx
 starts a program inside a
@@ -280,6 +280,9 @@ Add sbx\-gui to your app menu.
 takes it out again. It needs sbx\-gui installed as a root\-owned file in
 .IR /usr/local/bin :
 only such a copy is ever started from the menu, so a program running as you cannot replace it.
+.TP
+.B sbx desktop \-\-repoint
+Point your shortcuts and \fBsbx link\fR links at the installed sbx when the one they start is gone, or is a hand\-installed copy that a package replaces.
 .TP
 .B sbx schema
 Print the switches and limits that exist, as JSON. sbx\-gui reads this.

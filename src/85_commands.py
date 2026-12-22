@@ -757,6 +757,7 @@ def installed_main(name):
 
 
 def cmd_desktop(a):
+    if a == ["--repoint"]: return cmd_repoint()
     if a in (["--install-opener"], ["--remove-opener"]): return cmd_opener(a[0] == "--install-opener")
     if a in (["--install-menu"], ["--remove-menu"]): return cmd_menu(a[0] == "--install-menu")
     if a in (["--install-installer"], ["--remove-installer"]): return cmd_installer(a[0] == "--install-installer")
@@ -969,6 +970,52 @@ def cmd_installer(install):
     print("removed \"Install in sbx\"" if ours is not None else "nothing to remove")
 
 
+SHORTCUT_EXEC = re.compile(r'^Exec=(?:"([^"\n]+)"|(\S+))(?=[ \t]|$)', re.M)
+
+
+def repoint_shortcuts(bin_dirs=("/usr/local/bin", "/usr/bin"), write=False):
+    """Your shortcuts and `sbx link` links that start an sbx which is gone, or a hand-installed one that the packaged one replaces.
+    Returns [(file, new target)]; write=True also changes them."""
+    hand, pkg = bin_dirs
+    def target(old):
+        base = os.path.basename(old)
+        if not old.startswith("/") or base not in ("sbx", "sbx-gui"): return None
+        packaged = f"{pkg}/{base}"
+        replaced = os.path.dirname(old) == hand and os.path.isfile(packaged) and os.path.realpath(old) != os.path.realpath(packaged)
+        if os.path.exists(old) and not replaced: return None
+        return next((p for p in (packaged, f"{hand}/{base}", shutil.which(base)) if p and p != old and os.path.isfile(p)), None)
+    found = []
+    for path in sorted(glob.glob(f"{glob.escape(user_launchers())}/*.desktop")):
+        text = launcher_text(path)
+        if os.path.islink(path) or not re.search(r"^X-Sbx-(Sandboxed|Installer|Opener)=true$", text, re.M): continue
+        moved = []
+        def swap(m):
+            new = target(m[1] or m[2])
+            if not new: return m[0]
+            moved.append(new)
+            return f'Exec="{new}"' if " " in new else f"Exec={new}"
+        text = SHORTCUT_EXEC.sub(swap, text)
+        if not moved: continue
+        found.append((path, moved[0]))
+        if write:
+            with open(path, "w") as f: f.write(text)
+    for path in sorted(glob.glob(f"{glob.escape(HOME)}/.local/bin/*")):
+        new = target(os.readlink(path)) if is_sbx_link(path) else None
+        if not new: continue
+        found.append((path, new))
+        if write:
+            os.symlink(new, path + ".sbx-new"); os.replace(path + ".sbx-new", path)
+    return found
+
+
+def cmd_repoint():
+    if os.environ.get("SBX_ACTIVE"): die("not from inside a sandbox")
+    found = repoint_shortcuts(write=True)
+    for path, new in found: print(f"{tilde(path)} now starts {new}")
+    if not found: print("nothing to repoint")
+    elif shutil.which("update-desktop-database"): subprocess.run(["update-desktop-database", user_launchers()], stderr=subprocess.DEVNULL)
+
+
 def install_notes(bin_dirs=("/usr/local/bin", "/usr/bin")):
     """Rows for sbx doctor: a hand-installed copy of sbx next to the packaged one, and your own launchers hiding the packaged ones."""
     out = []
@@ -985,6 +1032,13 @@ def install_notes(bin_dirs=("/usr/local/bin", "/usr/bin")):
             with open(mine) as a, open(pkg) as b: same = a.read() == b.read()
         except OSError: continue
         if not same: out.append(("WARN", f"your {label} in {tilde(mine)} hides the packaged one", f"{undo} (the packaged one is used then)"))
+    old = repoint_shortcuts(bin_dirs)
+    if old:
+        out.append(("WARN", f"{len(old)} shortcut{'s' if len(old) != 1 else ''} of yours start an old or missing sbx: " + ", ".join(tilde(p) for p, _ in old),
+                    "sbx desktop --repoint (before removing a hand-installed copy)"))
+    handler = f"{bin_dirs[0]}/sbx-appimage"
+    if os.path.islink(handler) and (not os.path.exists(handler) or (copies[1:] and os.path.realpath(handler) == os.path.realpath(copies[0]))):
+        out.append(("WARN", "the AppImage handler starts an old or missing sbx", "sbx appimage off, then sbx appimage on"))
     return out
 
 

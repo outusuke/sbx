@@ -2503,6 +2503,24 @@ class Units(unittest.TestCase):
         (level, text, hint), = [n for n in notes() if "Install in sbx" in n[1]]
         self.assertIn("sbx desktop --remove-installer", hint)
 
+    def test_shortcuts_to_a_replaced_or_missing_sbx_are_repointed(self):
+        S, h = self.S, self.home
+        a, b = f"{h}/local", f"{h}/usr"; os.makedirs(a); os.makedirs(b); os.makedirs(f"{h}/.local/bin")
+        self.write("local/sbx", a); self.write("usr/sbx", b)
+        tool = self.write(".local/share/applications/tool.desktop", f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nExec={a}/sbx --name=tool x %U\n")
+        other = self.write(".local/share/applications/other.desktop", f"[Desktop Entry]\nExec={a}/sbx x\n")
+        os.symlink(f"{a}/sbx", f"{h}/.local/bin/tool")
+        def read(p):
+            with open(p) as f: return f.read()
+        self.assertEqual(len(S["repoint_shortcuts"]((a, b))), 2)
+        self.assertIn(f"Exec={a}/sbx ", read(tool), "doctor only looks")
+        self.assertTrue([n for n in S["install_notes"]((a, b)) if "--repoint" in n[2]])
+        S["repoint_shortcuts"]((a, b), write=True)
+        self.assertIn(f"Exec={b}/sbx --name=tool x %U\n", read(tool))
+        self.assertEqual(os.readlink(f"{h}/.local/bin/tool"), f"{b}/sbx")
+        self.assertIn(f"{a}/sbx", read(other), "not made by sbx")
+        self.assertEqual(S["repoint_shortcuts"]((a, b)), [])
+
     def test_menu_commands(self):
         S, h = self.S, self.home
         S["PACKAGED_APPS"] = f"{h}/no-package"                                                              # a package on this computer must not change the test
