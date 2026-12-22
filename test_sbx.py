@@ -4080,7 +4080,7 @@ class Ported(unittest.TestCase):
             for i in ifaces: self.assertIn(f"portal.{i}.*", base)
             off = rules(**{k: False})
             for i in ifaces: self.assertNotIn(f"portal.{i}.*", off, k)
-            self.assertIn("portal.FileChooser.*", off, k)                # the file chooser and Settings stay
+            if k != "portal_file_chooser": self.assertIn("portal.FileChooser.*", off, k)
             self.assertIn("portal.Settings.*", off, k)
         self.assertIn("--talk=org.freedesktop.Notifications", base)
         self.assertNotIn("--talk=org.freedesktop.Notifications", rules(portal_notification=False))
@@ -4109,6 +4109,17 @@ class Ported(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = f"{d}/x.conf"; open(p, "w").write("gtk_portal = auto  # default\ngtk_portal=yes\n")
             with mock.patch("sys.stderr"): self.assertEqual(S["parse_conf"](p)[2], {"gtk_portal": "auto"})
+
+    def test_file_chooser_portal_off_stops_pointing_toolkits_at_it(self):
+        S = load_sbx()
+        def env(**o):
+            with mock.patch.dict(S, {"cursor_size_is_zero": lambda: False}), mock.patch.dict(os.environ):
+                os.environ.pop("QT_QPA_PLATFORMTHEME", None)
+                a = S["build"]("/bin/true", [], False, dict(o, portals=True, portal_file_chooser=False, ignore_config=True))[1]
+            return {a[i + 1]: a[i + 2] for i in range(len(a) - 2) if a[i] == "--setenv"}
+        e = env(); self.assertNotIn("GTK_USE_PORTAL", e); self.assertNotIn("QT_QPA_PLATFORMTHEME", e)
+        self.assertEqual(env(gtk_portal="1")["GTK_USE_PORTAL"], "1")
+        self.assertEqual(S["parse_options"](["--no-portal-file-chooser", "x"])[0], {"portal_file_chooser": False})
 
     def test_portals_tell_toolkits_to_use_the_file_chooser_portal(self):
         S = load_sbx()

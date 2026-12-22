@@ -5,7 +5,7 @@ _sbx() {
         --userns --mount-api --allow-32bit --no-theme --no-share-dirs --camera --alsa --input --kvm --ntsync --rocm --printing --ssh-agent --single-instance --allow-sensitive --compat --ignore-config --rebind
         --portal-screenshot --portal-screencast --portal-location --portal-shortcuts --portal-remote-desktop
         --portal-input-capture --portal-wallpaper --portal-launcher --portal-secret --portal-background --portal-usb --portal-clipboard --portal-file-transfer
-        --no-portal-notification --no-portal-openuri --no-portal-print --no-portal-trash --no-portal-email --no-portal-inhibit --no-portal-network
+        --no-portal-file-chooser --no-portal-notification --no-portal-openuri --no-portal-print --no-portal-trash --no-portal-email --no-portal-inhibit --no-portal-network
         --no-portal-file-transfer --no-portal-screenshot --no-portal-screencast --no-portal-location --no-portal-shortcuts --no-portal-usb --no-portal-clipboard --no-portal-wallpaper --no-portal-secret
         --whitelist= --read-only= --env= --setenv= --allow-syscall= --talk= --own= --memory= --tasks= --cpu= --limits= --io= --gtk-portal= --linger= --name= --app-id= --loader="
     # the first word that isn't an option is the command or the program

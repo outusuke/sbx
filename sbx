@@ -124,9 +124,9 @@ PORTAL_DOCS_PATH = "/org/freedesktop/portal/documents"
 PORTAL_BASIC = ("Settings", "OpenURI", "FileChooser", "Notification", "Print", "Inhibit", "Account",
                 "Email", "Trash", "NetworkMonitor", "ProxyResolver", "GameMode", "MemoryMonitor",
                 "PowerProfileMonitor", "Realtime")
-# Basic portals that can be switched off one by one (all on, and only used when portals=1): setting -> portal interfaces. The file chooser
-# and Settings (dark mode) stay in the base; the rest of PORTAL_BASIC (Account follows privacy, Game/Memory/Power/Realtime) stays as is.
-PORTAL_TOGGLES = {"portal_notification": ("Notification",), "portal_openuri": ("OpenURI",), "portal_print": ("Print",),
+# Basic portals that can be switched off one by one (all on, and only used when portals=1): setting -> portal interfaces. Settings
+# (dark mode) stays in the base; the rest of PORTAL_BASIC (Account follows privacy, Game/Memory/Power/Realtime) stays as is.
+PORTAL_TOGGLES = {"portal_file_chooser": ("FileChooser",), "portal_notification": ("Notification",), "portal_openuri": ("OpenURI",), "portal_print": ("Print",),
                   "portal_trash": ("Trash",), "portal_email": ("Email",), "portal_inhibit": ("Inhibit",),
                   "portal_network": ("NetworkMonitor", "ProxyResolver")}
 SCALARS.update({k: True for k in (*PORTAL_TOGGLES, *PORTAL_DEFAULT_ON, "portal_file_transfer")})
@@ -2203,11 +2203,13 @@ def build(prog, args, live=False, o=None):
             a += ["--ro-bind", sock, f"{rt}/bus"]; env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={rt}/bus"
             if cfg["portals"]:      # a toolkit uses the file chooser portal only when told to; a theme that compat passes through from your session (gtk3, qt6ct) would open Qt's own dialog, so it is replaced; env= and setenv= still win (no /.flatpak-info for the program: glycin would then run its image loaders through flatpak-spawn, which fails, and GTK aborts)
                 gtk = cfg["gtk_portal"] or "auto"
-                if gtk == "auto" and cursor_size_is_zero():
+                chooser = cfg["portal_file_chooser"]
+                if gtk == "auto" and not chooser: gtk = "0"      # GTK 3 would ask a portal the proxy now refuses
+                elif gtk == "auto" and cursor_size_is_zero():
                     gtk = "0"
                     if live: warn("gtk_portal=auto: the host's cursor size is 0, which crashes GTK with the file chooser portal, so GTK_USE_PORTAL is not set (gtk_portal=1 sets it anyway)")
                 if gtk != "0": env["GTK_USE_PORTAL"] = "1"
-                env["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
+                if chooser: env["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
                 info = f"{inst}/bwrapinfo.json"      # bwrap writes {"child-pid": N} here once the sandbox exists; the portal refuses every call without it
                 put(info, b""); state["cleanup"].append(inst)
                 if priv: a += ["--info-fd", str(INFO_FD)]; wrapfiles.append((INFO_FD, ">", info))
@@ -2802,9 +2804,9 @@ USAGE = ("sbx [options] PROGRAM [args]           run a program in the sandbox\n"
          "  --no-theme    don't show your fonts, icons, GTK settings, title-bar buttons and cursor\n"
          "  --no-share-dirs        no per-program folders in Downloads, Documents, Pictures, Music and Videos (setting: share_dirs=Downloads,Documents,...; empty = none)\n"
          "  --portal-remote-desktop --portal-input-capture --portal-launcher --portal-background    one more desktop portal each (off by default; needs --portals)\n"
-         "  --no-portal-notification --no-portal-openuri --no-portal-print --no-portal-trash --no-portal-email --no-portal-inhibit --no-portal-network\n"
+         "  --no-portal-file-chooser --no-portal-notification --no-portal-openuri --no-portal-print --no-portal-trash --no-portal-email --no-portal-inhibit --no-portal-network\n"
          "  --no-portal-file-transfer --no-portal-screenshot --no-portal-screencast --no-portal-location --no-portal-shortcuts --no-portal-usb --no-portal-clipboard --no-portal-wallpaper --no-portal-secret\n"
-         "                switch one portal off (with --portals; all on by default): notifications, links and files, print dialog, trash, email, keep-awake, network state,\n"
+         "                switch one portal off (with --portals; all on by default): file chooser, notifications, links and files, print dialog, trash, email, keep-awake, network state,\n"
          "                dragged-in files, screenshots, screen sharing, location, global shortcuts, USB, shared clipboard, wallpaper, program secret\n"
          "  --compat      pass graphics/toolkit variables (WGPU_*, MESA_*, SDL_*, QT_QPA_*...) that are set; nothing else\n"
          "  --wayland-strict       no Wayland at all if the compositor can't restrict it\n"

@@ -112,9 +112,9 @@ PORTAL_DOCS_PATH = "/org/freedesktop/portal/documents"
 PORTAL_BASIC = ("Settings", "OpenURI", "FileChooser", "Notification", "Print", "Inhibit", "Account",
                 "Email", "Trash", "NetworkMonitor", "ProxyResolver", "GameMode", "MemoryMonitor",
                 "PowerProfileMonitor", "Realtime")
-# Basic portals that can be switched off one by one (all on, and only used when portals=1): setting -> portal interfaces. The file chooser
-# and Settings (dark mode) stay in the base; the rest of PORTAL_BASIC (Account follows privacy, Game/Memory/Power/Realtime) stays as is.
-PORTAL_TOGGLES = {"portal_notification": ("Notification",), "portal_openuri": ("OpenURI",), "portal_print": ("Print",),
+# Basic portals that can be switched off one by one (all on, and only used when portals=1): setting -> portal interfaces. Settings
+# (dark mode) stays in the base; the rest of PORTAL_BASIC (Account follows privacy, Game/Memory/Power/Realtime) stays as is.
+PORTAL_TOGGLES = {"portal_file_chooser": ("FileChooser",), "portal_notification": ("Notification",), "portal_openuri": ("OpenURI",), "portal_print": ("Print",),
                   "portal_trash": ("Trash",), "portal_email": ("Email",), "portal_inhibit": ("Inhibit",),
                   "portal_network": ("NetworkMonitor", "ProxyResolver")}
 SCALARS.update({k: True for k in (*PORTAL_TOGGLES, *PORTAL_DEFAULT_ON, "portal_file_transfer")})

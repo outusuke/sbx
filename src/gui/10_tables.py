@@ -28,6 +28,7 @@ GROUPS = [
         ("compat", "Pass graphics and toolkit settings", "For programs that draw wrongly or won't start. Copies the graphics and toolkit variables of your session that are set (WGPU_*, MESA_*, SDL_*, QT_QPA_* and similar). Never tokens or other variables.", False)]),
     ("Desktop integration", [
         ("portals", "Desktop portals", "File chooser, dark mode and the portals below (needs xdg-dbus-proxy)", True),
+        ("portal_file_chooser", "File chooser portal", "Pick files with the desktop's dialog, which can reach files outside the sandbox. Off: the app's own dialog, if it has one, sees only what the sandbox sees.", True),
         ("portal_notification", "Notifications", "Show desktop notifications.", True),
         ("portal_openuri", "Open links and files", "Let the app ask the desktop to open a link or file in another program.", True),
         ("portal_print", "Printing dialog", "Let the app use the desktop's print dialog.", True),
@@ -79,7 +80,7 @@ SHORT = {"net": "network", "net_private": "this computer private", "wayland": "W
          "sound": "sound", "portals": "portals", "private": "private home", "hostname": "hostname", "privacy": "real name hidden", "userns": "user namespaces", "mount_api": "nested sandboxes", "allow_32bit": "32-bit programs",
          "theme": "theme", "camera": "camera", "alsa": "ALSA", "input": "input devices", "kvm": "KVM", "ntsync": "NTSYNC", "rocm": "ROCm", "bluetooth": "Bluetooth", "battery": "battery state", "avahi": "network discovery",
          "printing": "printing", "ssh_agent": "SSH agent", "allow_sensitive": "secret folders", "compat": "compat variables",
-         "portal_notification": "notifications", "portal_openuri": "open links", "portal_print": "print dialog", "portal_trash": "trash",
+         "portal_file_chooser": "file chooser portal", "portal_notification": "notifications", "portal_openuri": "open links", "portal_print": "print dialog", "portal_trash": "trash",
          "portal_email": "email", "portal_inhibit": "keep awake", "portal_network": "network state", "portal_screenshot": "screenshots", "portal_screencast": "screen sharing", "portal_location": "location",
          "tray": "tray icon", "mpris": "media keys", "a11y": "screen reader", "gnome_shell": "GNOME Shell extensions", "gnome_shell_manage": "manage extensions", "kde": "KDE Plasma integration", "portal_shortcuts": "global shortcuts", "portal_wallpaper": "wallpaper", "portal_launcher": "create launchers",
          "folder": "own folder", "portal_remote_desktop": "remote desktop", "portal_input_capture": "input capture", "portal_secret": "secrets", "portal_background": "background", "portal_usb": "USB devices", "portal_clipboard": "shared clipboard", "portal_file_transfer": "drag and drop"}
