@@ -3337,6 +3337,16 @@ class Install(unittest.TestCase):
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "--trash", "ship")[0])
         self.assertIn("ship.appimage", kept); self.assertFalse(os.path.exists(img))
 
+    def test_rewriting_the_launcher_of_a_compressed_install_keeps_its_icon(self):
+        self.fuse_or_skip(); self.S["image_tools"] = self.real_image_tools
+        app, menu = f"{self.home}/Apps/foo", f"{self.home}/.local/share/applications/foo.desktop"
+        png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (64).to_bytes(4, "big") * 2
+        self.addCleanup(lambda: self.S["is_mounted"](app) and self.S["fuse_unmount"](app))
+        self.assertIsNone(self.call("cmd_install", self.appimage(files={"AppRun": b"x", "foo.png": png}), "--compressed")[0])
+        os.unlink(menu)
+        self.assertIsNone(self.call("cmd_desktop", "foo")[0])
+        self.assertIn("Icon=sbx-foo\n", self.read(menu)); self.assertFalse(self.S["is_mounted"](app))
+
     def test_a_bundled_appimage_alone_gets_no_write_access(self):
         self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
         with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: self.assertNotIn("folder=1", f.read())

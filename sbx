@@ -3713,7 +3713,10 @@ def cmd_desktop(a):
         if name is not None or via is not None: die(f"--name and --via don't apply to '{ident}': the launcher sbx install made already names it")
         if os.path.lexists(mine) and "X-Sbx-Sandboxed=true" not in launcher_text(mine): die(f"{tilde(mine)} already exists and was not made by sbx; not touching it")
         if dry: print(f"would write {tilde(mine)}: the launcher sbx install made for {ident}"); return
-        path, icon = write_install_launcher(ident, main, shutil.which("sbx") or os.path.realpath(sys.argv[0]))
+        held = mount_image(ident) if installed_image(ident) else None      # the icon is inside the image
+        try: path, icon = write_install_launcher(ident, main, shutil.which("sbx") or os.path.realpath(sys.argv[0]))
+        finally:
+            if held: release_image(ident, held)
         print(f"wrote {tilde(path)}: the launcher starts the program through sbx" + (f", icon {icon}" if icon else ", no icon found in its folder") + f".\nUndo with: sbx desktop --remove {ident}")
         return
     if not found: die(f"no launcher called {ident}.desktop, and none that starts {ident}, in the applications folders of XDG_DATA_DIRS" if not GLOB.search(ident) else f"no launcher id matches {ident} in the applications folders of XDG_DATA_DIRS")
