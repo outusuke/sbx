@@ -2411,6 +2411,16 @@ class Units(unittest.TestCase):
                          ("p", "/x/Projects", False), ("game", "/x/Games", False), ("ab", "/x/ab-1", False), ("game", "/x/Game2", True)):
             self.assertEqual(f(n, d), ok, (n, d))
 
+    def test_a_writable_parent_folder_covers_the_bin_folder_inside_it(self):
+        S, h = self.S, self.home
+        app = f"{h}/Apps/tool"
+        os.makedirs(f"{app}/usr/bin"); shutil.copy("/bin/true", f"{app}/usr/bin/tool")
+        for opts, writable in (({"whitelist": [app]}, True), ({"read_only": [app]}, False)):
+            _, cmd, _ = S["build"](f"{app}/usr/bin/tool", [], False, opts)
+            ro = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--ro-bind"]
+            self.assertEqual(f"{app}/usr" not in ro, writable, opts)
+            self.assertIn(f"{app}/usr/bin/tool" if writable else f"{app}/usr", ro)
+
     def test_the_here_flag_still_wins_over_folder(self):
         h = self.home
         os.makedirs(f"{h}/Work/proj")

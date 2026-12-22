@@ -55,7 +55,10 @@ def build(prog, args, live=False, o=None):
         warn("mount_api needs userns=1: without user namespaces the program can't start a sandbox of its own")
     if live and priv and not shutil.which("pasta"): die("net_private=1 needs pasta: " + install_hint("passt") + ". Or turn net_private off.")
     if live and priv and pasta_problem(): die(f"net_private=1: {pasta_problem()}. Or turn net_private off.")
-    shares = order_shares(rw, ro, cwd, program_share(real) if real.startswith(HOME + "/") else None)
+    own = program_share(real) if real.startswith(HOME + "/") else None
+    # inside a folder you made writable, only the program file stays read-only
+    if own and (own in rw or any(own.startswith(p + "/") for p in rw + [cwd] if p)): own = real
+    shares = order_shares(rw, ro, cwd, own)
     rt = runtime_dir()
     tag = f"{rt}/sbx/{os.getpid() if live else 'PID'}"
     inst = f"{rt}/.flatpak/{os.getpid() if live else 'PID'}"      # the portal looks the program up here, by the pid in bwrapinfo.json (as it does for a flatpak)
