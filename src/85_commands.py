@@ -733,13 +733,23 @@ def menu_categories(folder):
     return ""
 
 
+def menu_wm_class(folder):
+    # Lets the taskbar match the window when the entry's file name differs from the program's
+    root = os.path.realpath(folder)
+    for f in sorted(glob.glob(f"{glob.escape(folder)}/*.desktop")) + sorted(glob.glob(f"{glob.escape(folder)}/usr/share/applications/*.desktop")):
+        if not os.path.realpath(f).startswith(root + "/") or not os.path.isfile(f): continue
+        with open(f, errors="replace") as h: m = re.search(r"^StartupWMClass=([^\r\n]+)$", h.read(65536), re.M)
+        if m: return f"StartupWMClass={m[1]}\n"
+    return ""
+
+
 def write_install_launcher(name, main, me):
     """Write ~/.local/share/applications/NAME.desktop for a program made by `sbx install`: it starts MAIN through ME (sbx), with the icon the
     program's folder brought along. Returns (path, icon)."""
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
     root = bundle_dir(os.path.realpath(main)) or f"{APPS}/{name}"
     icon = install_icon(name, find_icon(root, name))
-    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(root)}"
+    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(root)}{menu_wm_class(root)}"
     text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"

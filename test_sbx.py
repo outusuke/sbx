@@ -2435,6 +2435,13 @@ class Units(unittest.TestCase):
         with open(f"{d}/game.desktop", "w") as h: h.write("[Desktop Entry]\nCategories=Game\n")
         self.assertEqual(f(d), "Categories=Game;\n")
 
+    def test_the_menu_wm_class_comes_from_the_programs_own_entry(self):
+        f, d = self.S["menu_wm_class"], f"{self.home}/Apps/game"
+        os.makedirs(f"{d}/usr/share/applications")
+        self.assertEqual(f(d), "")
+        with open(f"{d}/usr/share/applications/Game One.desktop", "w") as h: h.write("[Desktop Entry]\nStartupWMClass=game-bin\n")
+        self.assertEqual(f(d), "StartupWMClass=game-bin\n")
+
     def test_the_here_flag_still_wins_over_folder(self):
         h = self.home
         os.makedirs(f"{h}/Work/proj")
