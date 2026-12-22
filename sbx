@@ -3367,7 +3367,7 @@ def add_settings_action(text, name):
         if line.startswith("Actions=") and not done: line = line.rstrip(";") + ";sbx-settings;"; done = True
         out.append(line)
         if line == "[Desktop Entry]" and not any(l.startswith("Actions=") for l in text.splitlines()): out.append("Actions=sbx-settings;"); done = True
-    return "\n".join(out) + f"\n\n[Desktop Action sbx-settings]\nName=sbx settings…\nExec={q} {name}\n"
+    return "\n".join(out) + f"\n\n[Desktop Action sbx-settings]\nName=Sandbox Permissions\nExec={q} {name}\n"
 
 
 def rewrite_desktop(text, sbx, app_id=None, name=None, via=None):

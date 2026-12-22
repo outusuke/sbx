@@ -2702,7 +2702,7 @@ class Units(unittest.TestCase):
         plain = "[Desktop Entry]\nName=Foo\nExec=foo\n"
         with mock.patch.dict(S, {"root_owned_gui": lambda: "/usr/local/bin/sbx-gui"}):
             t, _ = S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")
-            self.assertIn("Actions=sbx-settings;\n", t); self.assertIn("[Desktop Action sbx-settings]\nName=sbx settings…\nExec=/usr/local/bin/sbx-gui foo\n", t)
+            self.assertIn("Actions=sbx-settings;\n", t); self.assertIn("[Desktop Action sbx-settings]\nName=Sandbox Permissions\nExec=/usr/local/bin/sbx-gui foo\n", t)
             t2, _ = S["rewrite_desktop"]("[Desktop Entry]\nName=Foo\nExec=foo\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=foo -n\n", "/usr/bin/sbx", name="foo")
             self.assertIn("Actions=new;sbx-settings;\n", t2); self.assertEqual(t2.count("[Desktop Action sbx-settings]"), 1)
             self.assertEqual(S["add_settings_action"](t, "foo"), t, "only once")
