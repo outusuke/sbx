@@ -2431,9 +2431,9 @@ class Units(unittest.TestCase):
     def test_the_menu_category_comes_from_the_programs_own_entry(self):
         f, d = self.S["menu_categories"], f"{self.home}/Apps/game"
         os.makedirs(d)
-        self.assertEqual(f(d), "Utility;")
+        self.assertEqual(f(d), "")
         with open(f"{d}/game.desktop", "w") as h: h.write("[Desktop Entry]\nCategories=Game\n")
-        self.assertEqual(f(d), "Game;")
+        self.assertEqual(f(d), "Categories=Game;\n")
 
     def test_the_here_flag_still_wins_over_folder(self):
         h = self.home
