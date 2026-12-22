@@ -3822,6 +3822,18 @@ class Install(unittest.TestCase):
         os.symlink("/etc/passwd", f"{t}/link.png"); mk("deep/a/b/c/d/cool.png", "x" * 99)
         self.assertEqual(f(t, "link"), None, "links and very deep files are not used")
 
+    def test_the_menu_entry_has_a_readable_name_nobody_else_uses(self):
+        f = self.S["menu_name"]; root = f"{self.home}/named"; os.makedirs(root)
+        self.assertEqual(f("starship-barnard-alfa-linux", root), "Starship Barnard Alfa")
+        self.assertEqual(f("tool-1.2.3-x86_64", root), "Tool")
+        self.assertEqual(f("linux", root), "linux", "never empty")
+        with open(f"{root}/game.desktop", "w") as fh: fh.write("[Desktop Entry]\nName=Starship\n")
+        self.assertEqual(f("starship-linux", root), "Starship")
+        os.makedirs(f"{self.home}/.local/share/applications")
+        with open(f"{self.home}/.local/share/applications/other.desktop", "w") as fh: fh.write("[Desktop Entry]\nName=Starship\n")
+        self.assertEqual(f("starship-barnard", root), "Starship Barnard")
+        self.assertEqual(f("starship", root), "Starship (sbx)")
+
     def test_install_writes_the_icon_into_the_menu_entry(self):
         h = self.home; folder, _ = self.program(top="tool-1.0")
         with open(f"{folder}/mytool.png", "w") as fh: fh.write("x")

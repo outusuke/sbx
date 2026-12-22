@@ -2511,7 +2511,7 @@ class Win(Adw.ApplicationWindow):
     def app_menu_row(self, scope):
         """Switch that puts the program in the desktop's app menu as 'NAME (sbx)', through `sbx desktop NAME`."""
         row = Adw.SwitchRow(title="Add to the app menu through sbx", use_markup=False,
-                            subtitle=f"Makes a launcher called {scope} (sbx) that starts the program in the sandbox")
+                            subtitle="Adds a menu entry that starts the program in the sandbox")
         busy = [False]
 
         def set_active(v):

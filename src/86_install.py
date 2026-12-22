@@ -265,18 +265,6 @@ def installed_stamp(name):
         return None
 
 
-def app_identity(root):
-    """Name= from the .desktop file at the top of an AppImage, or ""."""
-    try:
-        for f in sorted(glob.glob(f"{glob.escape(root)}/*.desktop"))[:1]:
-            if not os.path.realpath(f).startswith(os.path.realpath(root) + "/") or not os.path.isfile(f): continue
-            with open(f, errors="replace") as fh: m = re.search(r"^Name=(.+)$", fh.read(65536), re.M)
-            return " ".join(m[1].split())[:200] if m else ""
-    except OSError:
-        pass
-    return ""
-
-
 def is_our_install(name, src, dest, link, want_link):
     made, menu = installed_launcher(name), f"{user_launchers()}/{name}.desktop"
     base = os.path.realpath(dest)

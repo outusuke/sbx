@@ -3671,13 +3671,41 @@ def menu_wm_class(folder):
     return ""
 
 
+def app_identity(root):
+    """Name= from the .desktop file at the top of an AppImage, or ""."""
+    try:
+        for f in sorted(glob.glob(f"{glob.escape(root)}/*.desktop"))[:1]:
+            if not os.path.realpath(f).startswith(os.path.realpath(root) + "/") or not os.path.isfile(f): continue
+            with open(f, errors="replace") as fh: m = re.search(r"^Name=(.+)$", fh.read(65536), re.M)
+            return " ".join(m[1].split())[:200] if m else ""
+    except OSError:
+        pass
+    return ""
+
+
+def menu_name(name, root):
+    """Name= for an installed program's menu entry: the one it ships, else NAME without the platform and version words."""
+    words = re.split(r"[-_]+", re.sub(r"(?i)x86[-_]64", "", name))
+    noise = r"(?i)linux|gnu|x86|x64|amd64|arm64|aarch64|i[36]86|64bit|portable|appimage|v?\d+(\.\d+)+"
+    tidy = " ".join(w[:1].upper() + w[1:] for w in words if w and not re.fullmatch(noise, w)) or name
+    own = "".join(c for c in app_identity(root) if c.isprintable()).removesuffix(" (sbx)").strip()[:60]
+    taken = set()
+    for d in [user_launchers()] + [f"{d}/applications" for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d]:
+        for p in glob.glob(f"{glob.escape(d)}/*.desktop"):
+            if p == f"{user_launchers()}/{name}.desktop": continue
+            m = re.search(r"^Name=(.+)$", launcher_text(p), re.M)
+            if m: taken.add(m[1].strip().casefold())
+    # a download must not pass for another menu entry by taking its name
+    return next((n for n in (own, tidy) if n and n.casefold() not in taken), f"{tidy} (sbx)")
+
+
 def write_install_launcher(name, main, me):
     """Write ~/.local/share/applications/NAME.desktop for a program made by `sbx install`: it starts MAIN through ME (sbx), with the icon the
     program's folder brought along. Returns (path, icon)."""
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
     root = bundle_dir(os.path.realpath(main)) or f"{APPS}/{name}"
     icon = install_icon(name, find_icon(root, name))
-    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(root)}{menu_wm_class(root)}"
+    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={menu_name(name, root)}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(root)}{menu_wm_class(root)}"
     text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"
@@ -4333,18 +4361,6 @@ def installed_stamp(name):
         with open(f"{INSTALLED}/{name}") as f: return (f.read().splitlines() + ["", ""])[1] or None
     except OSError:
         return None
-
-
-def app_identity(root):
-    """Name= from the .desktop file at the top of an AppImage, or ""."""
-    try:
-        for f in sorted(glob.glob(f"{glob.escape(root)}/*.desktop"))[:1]:
-            if not os.path.realpath(f).startswith(os.path.realpath(root) + "/") or not os.path.isfile(f): continue
-            with open(f, errors="replace") as fh: m = re.search(r"^Name=(.+)$", fh.read(65536), re.M)
-            return " ".join(m[1].split())[:200] if m else ""
-    except OSError:
-        pass
-    return ""
 
 
 def is_our_install(name, src, dest, link, want_link):
