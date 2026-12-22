@@ -31,7 +31,7 @@ def build(prog, args, live=False, o=None):
         if renamed: took_over(renamed[0], name, real, renamed[1])
     cfg, src = effective(name, o)
     if cwd is None and cfg["folder"]:                         # folder=1: start in the folder the program file sits in, like --here from there
-        cwd, why = own_folder(real)
+        cwd, why = own_folder(bundle_dir(real) or real)      # a bundled AppImage starts beside the files it came with
         if cwd is None and live:
             warn(f"folder=1: not shared, {name} starts in its private home. {why}. Put the program in a folder of its own (a subfolder, e.g. ~/Games/{name}/) and run it from there.")
     elif cwd is None and src["folder"] == "default":          # folder not set by you anywhere: a program in a folder named after it gets that folder

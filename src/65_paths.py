@@ -154,6 +154,17 @@ APPS = f"{HOME}/Apps"                # where `sbx install` puts programs: one fo
 INSTALLED = f"{CONF}/installed"      # one file per installed program (installed/NAME): the full path of its launcher, on the first line
 
 
+# an AppImage that shipped inside an archive is unpacked here, next to the files that came with it
+BUNDLE = ".sbx-appimage"
+
+
+def bundle_dir(real):
+    apps = os.path.realpath(APPS) + "/"
+    if not real.startswith(apps): return None
+    parts = real[len(apps):].split("/")
+    return f"{apps}{parts[0]}/{BUNDLE}" if len(parts) > 2 and parts[1] == BUNDLE else None
+
+
 def once_folder():
     return os.path.realpath(f"{os.environ.get('XDG_CACHE_HOME') or HOME + '/.cache'}/sbx")
 

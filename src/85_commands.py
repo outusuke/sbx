@@ -737,8 +737,9 @@ def write_install_launcher(name, main, me):
     """Write ~/.local/share/applications/NAME.desktop for a program made by `sbx install`: it starts MAIN through ME (sbx), with the icon the
     program's folder brought along. Returns (path, icon)."""
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
-    icon = install_icon(name, find_icon(f"{APPS}/{name}", name))
-    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(f'{APPS}/{name}')}"
+    root = bundle_dir(os.path.realpath(main)) or f"{APPS}/{name}"
+    icon = install_icon(name, find_icon(root, name))
+    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\n{menu_categories(root)}"
     text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"

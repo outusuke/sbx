@@ -3225,6 +3225,31 @@ class Install(unittest.TestCase):
         with open(f"{self.dl}/text", "w") as f: f.write("#!/bin/sh\n" * 20)
         self.assertIsNone(S["appimage_kind"](f"{self.dl}/text"))
 
+    def bundle(self, files=("config.yml",)):
+        top = f"{self.dl}/ship"; os.makedirs(top)
+        shutil.move(self.appimage(), f"{top}/ship.appimage"); os.chmod(f"{top}/ship.appimage", 0o644)
+        for rel in files:
+            with open(f"{top}/{rel}", "w") as f: f.write("x")
+        subprocess.run(["tar", "-cf", f"{top}.tar", "-C", top, "."], check=True)
+        return f"{top}.tar"
+
+    def test_an_appimage_inside_an_archive_is_unpacked_beside_its_files(self):
+        h = self.home; app = f"{h}/Apps/ship"; inner = f"{app}/.sbx-appimage"
+        code, out, err = self.call("cmd_install", self.bundle())
+        self.assertIsNone(code, err)
+        self.assertTrue(os.path.isfile(f"{app}/config.yml")); self.assertTrue(os.path.isfile(f"{inner}/AppRun"))
+        self.assertFalse(os.stat(f"{app}/ship.appimage").st_mode & 0o111)
+        self.assertEqual(self.S["installed_launcher"]("ship"), f"{inner}/AppRun")
+        with open(f"{h}/.config/sbx/apps/ship.conf") as f:
+            self.assertEqual(f.read(), f"read_only=~/Apps/ship/.sbx-appimage\nsetenv=APPDIR={inner}\nsetenv=APPIMAGE={app}/ship.appimage\nfolder=1\n")
+        self.assertEqual(self.S["own_folder"](self.S["bundle_dir"](f"{inner}/usr/bin/x"))[0], app)
+        self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [])
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0]); self.assertFalse(os.path.exists(app))
+
+    def test_a_bundled_appimage_alone_gets_no_write_access(self):
+        self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
+        with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: self.assertNotIn("folder=1", f.read())
+
     def test_the_name_of_an_appimage_drops_version_and_architecture(self):
         g = self.S["guess_name"]
         for f, want in (("Foo-1.2.3-x86_64.AppImage", "foo"), ("Foo.AppImage", "foo"), ("Foo-x86_64.AppImage", "foo"), ("Krita-5.2.2-x86_64.appimage", "krita"),
@@ -3250,7 +3275,7 @@ class Install(unittest.TestCase):
         with open(f"{h}/.config/sbx/apps/foo.conf", "w") as f: f.write("net=0\nread_only=~/Apps/foo")
         self.assertIsNone(self.call("cmd_install", self.appimage())[0])
         with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"net=0\nread_only=~/Apps/foo\nsetenv=APPDIR={h}/Apps/foo\n")
-        self.assertFalse(self.S["ensure_appdir"](f"{h}/.config/sbx/apps/foo.conf", f"{h}/Apps/foo"), "a second call adds nothing")
+        self.assertFalse(self.S["ensure_setenv"](f"{h}/.config/sbx/apps/foo.conf", "APPDIR", f"{h}/Apps/foo"), "a second call adds nothing")
 
     def test_an_appimage_that_cannot_be_installed_leaves_nothing_behind(self):
         h = self.home

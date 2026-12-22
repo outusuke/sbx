@@ -60,6 +60,13 @@ def pick_launcher(root, name, given=None, alias=None):
     die("no program found at the top of the folder (or in bin/). Say which file starts it: sbx install ... --launcher PATH")
 
 
+def lone_appimage(root):
+    files = [n for n in sorted(os.listdir(root)) if os.path.isfile(f"{root}/{n}") and not os.path.islink(f"{root}/{n}")]
+    images = [n for n in files if appimage_kind(f"{root}/{n}") == "2"]
+    others = [n for n in files if n not in images and program_kind(f"{root}/{n}") and os.access(f"{root}/{n}", os.X_OK)]
+    return images[0] if len(images) == 1 and not others else None
+
+
 def link_escapes(root):
     """The first symbolic link under ROOT that points outside it, or None. An archive must not reach other files through one."""
     base = os.path.realpath(root)
@@ -314,14 +321,14 @@ def trash_image(name):
     return f"AppImage moved to the Trash: {os.path.basename(target)}"
 
 
-def ensure_appdir(conf, dest):
-    """Add setenv=APPDIR=DEST to the settings file CONF unless it sets APPDIR already. True if it added the line."""
+def ensure_setenv(conf, key, value):
+    """Add setenv=KEY=VALUE to the settings file CONF unless it sets KEY already. True if it added the line."""
     try:
         with open(conf) as f: text = f.read()
     except OSError:
         return False
-    if re.search(r"^setenv\s*=\s*APPDIR=", text, re.M): return False
-    with open(conf, "a") as f: f.write(("" if not text or text.endswith("\n") else "\n") + f"setenv=APPDIR={dest}\n")
+    if re.search(rf"^setenv\s*=\s*{key}=", text, re.M): return False
+    with open(conf, "a") as f: f.write(("" if not text or text.endswith("\n") else "\n") + f"setenv={key}={value}\n")
     return True
 
 
@@ -406,12 +413,13 @@ def cmd_install(a):
         if compressed and image_tools(): die("a compressed install needs: " + ", ".join(image_tools()))
     conf = f"{CONF}/apps/{name}.conf"
     fix = None
-    if os.path.exists(conf) and not conf_shares(conf, dest):
+    if os.path.exists(conf) and not conf_shares(conf, f"{dest}/{BUNDLE}"):
         fix = "add" if yes else ask_about_conf(name, conf, dest)
         if not fix: die("nothing installed", 0)
     os.makedirs(APPS, exist_ok=True)
     from_dir = os.path.isdir(src)
-    tmp = new = None
+    tmp = new = look = inner = None
+    companions = False
     placed = False                                                          # until then an older install must survive a failure
 
     def remove_old():
@@ -435,7 +443,19 @@ def cmd_install(a):
         if appimage and not launcher:
             if not os.path.lexists(f"{root}/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
             rel = "AppRun"
-        else: rel = pick_launcher(root, name, launcher, guessed)
+        else:
+            rel = None if launcher or appimage else lone_appimage(root)
+            rel = rel or pick_launcher(root, name, launcher, guessed)
+        if not appimage and appimage_kind(f"{root}/{rel}") == "2":
+            if re.search(r"[\x00-\x1f\x7f]", rel): die("the AppImage's file name has control characters; rename it")     # it goes into the settings file
+            if os.path.lexists(f"{root}/{BUNDLE}"): die(f"the folder already holds {BUNDLE}; remove it first")
+            companions = len(os.listdir(root)) > 1
+            look = tempfile.mkdtemp(prefix=".appimage.", dir=APPS)
+            unpack_appimage(f"{root}/{rel}", look)
+            if not os.path.lexists(f"{look}/root/AppRun"): die("this AppImage has no AppRun, so there is nothing to start")
+            bad = link_escapes(f"{look}/root")
+            if bad: die(f"the AppImage holds a link that points outside its folder ({os.path.relpath(bad, look + '/root')}); not installing it")
+            inner, rel = rel, f"{BUNDLE}/AppRun"
         ident = app_identity(root) if appimage else ""
         if appimage and replace:
             old = installed_value(name, "appname") or app_identity(dest)
@@ -452,6 +472,7 @@ def cmd_install(a):
         else: os.rename(root, dest)
     except BaseException:
         if placed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
+        if look: shutil.rmtree(look, ignore_errors=True)
         raise
     finally:
         if compressed and tmp:
@@ -466,6 +487,10 @@ def cmd_install(a):
     made_conf = not os.path.exists(conf)
     try:
         print(f"program is in {tilde(dest)}" + (f" (moved from {tilde(src)})" if from_dir else ""))
+        shared = dest
+        if inner:
+            shared = f"{dest}/{BUNDLE}"
+            os.rename(f"{look}/root", shared); os.rmdir(look)
         main = f"{dest}/{rel}"
         if compressed:
             print("the program stays in a compressed image, mounted while it runs")
@@ -481,15 +506,23 @@ def cmd_install(a):
                                                      + (f"appname={ident}\n" if ident else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
-            with open(conf, "w") as f: f.write(f"read_only={tilde(dest)}\n")
-            print(f"wrote {tilde(conf)}: the program's folder is shared read-only. If it must write there, change that line to folder=1")
-        elif conf_shares(conf, dest):
-            print(f"kept your settings in {tilde(conf)} (they already share {tilde(dest)})")
+            with open(conf, "w") as f: f.write(f"read_only={tilde(shared)}\n")
+            if not companions: print(f"wrote {tilde(conf)}: the program's folder is shared read-only. If it must write there, change that line to folder=1")
+        elif conf_shares(conf, shared):
+            print(f"kept your settings in {tilde(conf)} (they already share {tilde(shared)})")
         else:                                                              # left over from an earlier install: add the line the program needs, keep the rest
             with open(conf) as f: old = f.read()
-            with open(conf, "a") as f: f.write(("" if not old or old.endswith("\n") else "\n") + f"read_only={tilde(dest)}\n")
-            print(f"added read_only={tilde(dest)} to {tilde(conf)} (your other settings there are unchanged), so the program finds its files")
-        if appimage and ensure_appdir(conf, dest): print(f"added setenv=APPDIR={dest} to {tilde(conf)} (AppImages look for it)")
+            with open(conf, "a") as f: f.write(("" if not old or old.endswith("\n") else "\n") + f"read_only={tilde(shared)}\n")
+            print(f"added read_only={tilde(shared)} to {tilde(conf)} (your other settings there are unchanged), so the program finds its files")
+        if (appimage or inner) and ensure_setenv(conf, "APPDIR", shared): print(f"added setenv=APPDIR={shared} to {tilde(conf)} (AppImages look for it)")
+        if inner:
+            ensure_setenv(conf, "APPIMAGE", f"{dest}/{inner}")
+            os.chmod(f"{dest}/{inner}", os.stat(f"{dest}/{inner}").st_mode & ~0o111)
+        if companions:
+            with open(conf) as f: text = f.read()
+            if not re.search(r"^folder\s*=", text, re.M):
+                with open(conf, "a") as f: f.write("folder=1\n")
+                warn(f"{name} can read and write {tilde(dest)}, where its files are (turn off: folder=0 in {tilde(conf)})")
         if want_link: cmd_link([name])
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
@@ -508,6 +541,8 @@ def cmd_install(a):
         remove_icons(name)
         if want_link and is_sbx_link(link): os.unlink(link)
         if compressed: drop_image(name)
+        if inner:
+            for d in (look, f"{dest}/{BUNDLE}"): shutil.rmtree(d, ignore_errors=True)
         try:
             if from_dir: shutil.move(dest, src)                         # a folder goes back where it came from
             else: shutil.rmtree(dest, ignore_errors=True)

@@ -191,6 +191,11 @@ on an AppImage asks whether to keep it compressed when the tools are there; an u
 and access to
 .IR /dev/fuse .
 Not from inside a sandbox.
+An AppImage that came inside an archive or folder is unpacked to
+.I ~/Apps/NAME/.sbx\-appimage
+and starts in ~/Apps/NAME, which it can write to
+.RB ( folder=1 )
+when other files sit beside it.
 .TP
 .B sbx appimage on|off|status [\-\-yes] [\-\-force]
 Advanced and opt\-in: make every AppImage you run, by double\-click or from a terminal, start in sbx the way "Run in sbx" does (unpacked to a
