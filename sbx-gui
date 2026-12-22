@@ -2242,6 +2242,8 @@ class Win(Adw.ApplicationWindow):
         if not s: return None
         parts = source_parts(s)
         more = parts[1:] + source_tags(scope)
+        img = installed_image(scope)
+        if img and s["path"].startswith(f"{APPS}/{scope}/"): parts[0] = f"Compressed AppImage · {tilde(img)}"
         if s["missing"]: more.insert(0, "The recorded file is gone. If you moved it, start the program from its new place.")
         return Adw.ActionRow(title=parts[0], subtitle=" · ".join(more), use_markup=False)
 

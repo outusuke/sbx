@@ -5405,6 +5405,15 @@ class Gui(unittest.TestCase):
         kw = adw.ActionRow.call_args.kwargs
         self.assertEqual(kw["title"], "Missing: ~/Downloads/Crash"); self.assertIn("The recorded file is gone", kw["subtitle"])
 
+    def test_the_program_page_names_the_image_of_a_compressed_install(self):
+        G = self.G; adw = G["Adw"]; apps = G["APPS"]; img = f"{apps}/.images/game.AppImage"
+        os.makedirs(f"{apps}/.images"); os.makedirs(G["INSTALLED"], exist_ok=True)
+        with open(img, "w") as f: f.write("x")
+        with open(f"{G['INSTALLED']}/game", "w") as f: f.write(f"{apps}/game/AppRun\nimage={img}\n")
+        self._gui_origin("game", f"{apps}/game/AppRun")
+        os.unlink(f"{apps}/game/AppRun"); adw.ActionRow.reset_mock(); G["Win"].source_row(mock.MagicMock(), "game")
+        self.assertEqual(adw.ActionRow.call_args.kwargs["title"], f"Compressed AppImage · {G['tilde'](img)}")
+
     def test_the_list_starts_with_the_defaults_row_and_says_what_every_program_may_use(self):
         G = self.G; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True)
         self.assertEqual(G["default_summary"](), "Network · Graphics · Sound · Desktop portals")                     # the built-in defaults
