@@ -3536,12 +3536,22 @@ def install_icon(name, icon):
     return f"sbx-{name}"
 
 
+def menu_categories(folder):
+    """The Categories of the program's own .desktop file, else Utility."""
+    root = os.path.realpath(folder)
+    for f in sorted(glob.glob(f"{glob.escape(folder)}/*.desktop")) + sorted(glob.glob(f"{glob.escape(folder)}/usr/share/applications/*.desktop")):
+        if not os.path.realpath(f).startswith(root + "/") or not os.path.isfile(f): continue
+        with open(f, errors="replace") as h: m = re.search(r"^Categories=([A-Za-z0-9;-]+)\s*$", h.read(65536), re.M)
+        if m: return m[1].rstrip(";") + ";"
+    return "Utility;"
+
+
 def write_install_launcher(name, main, me):
     """Write ~/.local/share/applications/NAME.desktop for a program made by `sbx install`: it starts MAIN through ME (sbx), with the icon the
     program's folder brought along. Returns (path, icon)."""
     q = lambda x: f'"{x}"' if re.search(r"\s", x) else x
     icon = install_icon(name, find_icon(f"{APPS}/{name}", name))
-    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\nCategories=Utility;\n"
+    text = f"[Desktop Entry]\nX-Sbx-Sandboxed=true\nType=Application\nName={name}\n" + (f"Icon={icon}\n" if icon else "") + f"Exec={q(me)} --name={name} {q(main)} %U\nTerminal=false\nCategories={menu_categories(f'{APPS}/{name}')}\n"
     text = add_settings_action(text, name)
     os.makedirs(user_launchers(), exist_ok=True)
     path = f"{user_launchers()}/{name}.desktop"

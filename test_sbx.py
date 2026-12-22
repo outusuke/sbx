@@ -2428,6 +2428,13 @@ class Units(unittest.TestCase):
             env = {cmd[i + 1]: cmd[i + 2] for i, a in enumerate(cmd) if a == "--setenv"}
             self.assertEqual(env.get("APPIMAGE"), want, setenv)
 
+    def test_the_menu_category_comes_from_the_programs_own_entry(self):
+        f, d = self.S["menu_categories"], f"{self.home}/Apps/game"
+        os.makedirs(d)
+        self.assertEqual(f(d), "Utility;")
+        with open(f"{d}/game.desktop", "w") as h: h.write("[Desktop Entry]\nCategories=Game\n")
+        self.assertEqual(f(d), "Game;")
+
     def test_the_here_flag_still_wins_over_folder(self):
         h = self.home
         os.makedirs(f"{h}/Work/proj")
