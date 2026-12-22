@@ -2421,6 +2421,13 @@ class Units(unittest.TestCase):
             self.assertEqual(f"{app}/usr" not in ro, writable, opts)
             self.assertIn(f"{app}/usr/bin/tool" if writable else f"{app}/usr", ro)
 
+    def test_an_appimage_is_told_where_it_lives(self):
+        S, h = self.S, self.home
+        for setenv, want in (([], None), (["APPDIR=/x"], f"{h}/true.AppImage"), (["APPDIR=/x", "APPIMAGE=/y"], "/y")):
+            _, cmd, _ = S["build"]("/bin/true", [], False, {"setenv": setenv})
+            env = {cmd[i + 1]: cmd[i + 2] for i, a in enumerate(cmd) if a == "--setenv"}
+            self.assertEqual(env.get("APPIMAGE"), want, setenv)
+
     def test_the_here_flag_still_wins_over_folder(self):
         h = self.home
         os.makedirs(f"{h}/Work/proj")

@@ -270,6 +270,8 @@ def build(prog, args, live=False, o=None):
         k, _, v = kv.partition("=")
         if k in ENV_PROTECTED: warn(f"setenv: {k} can't be changed")
         else: env[k] = v
+    # without APPIMAGE some programs save next to their binary, which is read-only
+    if "APPDIR" in env: env.setdefault("APPIMAGE", f"{HOME}/{name}.AppImage")
     for k, v in env.items(): a += ["--setenv", k, v]
     shared = [p for p, _ in shares]
     if live and cfg["portals"]:
