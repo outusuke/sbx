@@ -5,7 +5,7 @@
 def guess_name(src):
     """anki-26.9.4-linux-x86_64.tar.zst -> anki; G-Diffuser-v1.2.3-linux-x64 -> g-diffuser. The part up to the first -<digit>."""
     b = os.path.basename(src.rstrip("/"))
-    b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip)$", "", b, flags=re.I)
+    b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip|7z)$", "", b, flags=re.I)
     if b.lower().endswith(".appimage"): b = re.sub(r"[-_.](x86[-_]64|amd64|aarch64|arm64|armhf|i386|i686)(?=[-_.]|$)", "", b[:-9], flags=re.I)
     b = re.sub(r"[-_.]v?\d.*$", "", b)
     return re.sub(r"[^A-Za-z0-9._+-]", "-", b).strip("-._").lower()
@@ -16,7 +16,7 @@ PLAIN_WORDS = {"linux", "x86", "x64", "amd64", "arm64", "aarch64", "win", "windo
 
 def free_name(src, name):
     """wine-11.22-staging-tkg-amd64.tar.xz with the name wine taken -> wine-staging; else wine-2, wine-3."""
-    b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip)$", "", os.path.basename(src.rstrip("/")), flags=re.I)
+    b = re.sub(r"\.(tar(\.[A-Za-z0-9]+)?|tgz|tbz2?|txz|zip|7z)$", "", os.path.basename(src.rstrip("/")), flags=re.I)
     words = [w for w in re.split(r"[-_]", b.lower())[1:] if re.fullmatch(r"[a-z]+", w) and w not in PLAIN_WORDS]
     taken = lambda n: find_in_path(n) or any(os.path.lexists(x) for x in (f"{APPS}/{n}", f"{user_launchers()}/{n}.desktop"))
     for n in ([f"{name}-{words[0]}"] if words else []) + [f"{name}-{i}" for i in range(2, 100)]:
@@ -83,11 +83,24 @@ def progress(msg, final=False):
     sys.stderr.write(("\r\033[K" + msg if tty else msg) + ("\n" if final or not tty else "")); sys.stderr.flush()
 
 
+def unpack_7z(src, into):
+    tool = next(filter(None, map(shutil.which, ("7z", "7zz", "7za"))), None)
+    if not tool: die(f"7-Zip is missing: {install_hint('p7zip-full' if shutil.which('apt') else '7zip')}")
+    # -p: an empty password, so an encrypted archive fails instead of waiting for one
+    r = subprocess.run(unpack_box(src, into) + [tool, "x", "-y", "-p", "-o/tmp/out", "/tmp/in"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    subprocess.run(["chmod", "-R", "u+rwX", into], check=False)
+    if r.returncode != 0:
+        why = re.sub(r"[\x00-\x1f\x7f]", " ", r.stdout[-400:]).strip()
+        die(f"couldn't unpack {os.path.basename(src)}: {why}")
+
+
 def unpack(src, into):
-    """Unpack a .zip or a tar archive (any compression tar knows) into the empty folder INTO, telling how far it is."""
+    """Unpack a .zip, .7z or tar archive (any compression tar knows) into the empty folder INTO, telling how far it is."""
     size = os.path.getsize(src) / 1048576
     progress(f"unpacking {os.path.basename(src)} ({size:.0f} MB)...", final=not sys.stderr.isatty())
     if appimage_kind(src) == "2": return unpack_appimage(src, into)
+    if src.lower().endswith(".7z"): return unpack_7z(src, into)
     if src.lower().endswith(".zip"):
         base = os.path.realpath(into)
         with zipfile.ZipFile(src) as z:

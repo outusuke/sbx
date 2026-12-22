@@ -27,16 +27,20 @@ def appimage_offset(path):
     return off
 
 
+def unpack_box(src, into):
+    # no network or home; INTO (/tmp/out) is the only place it can write on disk
+    if not shutil.which("bwrap"): die(f"bubblewrap is missing: {install_hint('bubblewrap')}")
+    return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", HOME,
+            "--ro-bind", src, "/tmp/in", "--bind", into, "/tmp/out"]
+
+
 def unpack_appimage(src, into):
     """Unpack the AppImage SRC into INTO/root. unsquashfs runs in a sandbox with no network and no home, so a bad image can't reach anything."""
     unsq = shutil.which("unsquashfs")
     if not unsq: die(f"unsquashfs is missing: {install_hint('squashfs-tools')}")
-    if not shutil.which("bwrap"): die(f"bubblewrap is missing: {install_hint('bubblewrap')}")
     off = appimage_offset(src)
-    cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
-           "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", HOME,
-           "--ro-bind", src, "/tmp/in.AppImage", "--bind", into, "/tmp/out",
-           unsq, "-no-progress", "-no-xattrs", "-o", str(off), "-d", "/tmp/out/root", "/tmp/in.AppImage"]
+    cmd = unpack_box(src, into) + [unsq, "-no-progress", "-no-xattrs", "-o", str(off), "-d", "/tmp/out/root", "/tmp/in"]
     r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
     if r.returncode != 0:
         why = re.sub(r"[\x00-\x1f\x7f]", " ", r.stderr[-400:]).strip()        # file names in it come from the image

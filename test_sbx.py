@@ -3262,6 +3262,24 @@ class Install(unittest.TestCase):
         with open(f"{self.home}/.config/sbx/apps/ship.conf", "w") as f: f.write(conf.replace("folder=1", "folder=0"))
         self.assertEqual(home_inside(), [self.home])
 
+    def test_install_a_7z_with_an_appimage_and_its_portable_home(self):
+        tool = shutil.which("7z") or shutil.which("7zz")
+        if not tool: self.skipTest("needs 7-Zip")
+        self.bundle()
+        os.makedirs(f"{self.dl}/ship/ship.appimage.home/.config")
+        archive = f"{self.dl}/Ship.7z"
+        subprocess.run([tool, "a", archive, f"{self.dl}/ship"], check=True, stdout=subprocess.DEVNULL)
+        code, out, err = self.call("cmd_install", archive)
+        self.assertIsNone(code, err)
+        app = f"{self.home}/Apps/ship"
+        self.assertTrue(os.path.isfile(f"{app}/.sbx-appimage/AppRun")); self.assertTrue(os.path.isdir(f"{app}/ship.appimage.home/.config"))
+
+    def test_a_broken_7z_installs_nothing(self):
+        if not (shutil.which("7z") or shutil.which("7zz")): self.skipTest("needs 7-Zip")
+        with open(f"{self.dl}/bad.7z", "w") as f: f.write("not an archive")
+        self.assertEqual(self.call("cmd_install", f"{self.dl}/bad.7z")[0], 1)
+        self.assertEqual(os.listdir(f"{self.home}/Apps"), [])
+
     def test_a_bundled_appimage_alone_gets_no_write_access(self):
         self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
         with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: self.assertNotIn("folder=1", f.read())

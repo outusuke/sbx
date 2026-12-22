@@ -929,7 +929,7 @@ def cmd_opener(install):
 
 
 INSTALLER_ID = "sbx-install.desktop"
-INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-xz-compressed-tar",
+INSTALLER_MIMES = ("inode/directory", "application/zip", "application/x-7z-compressed", "application/x-tar", "application/x-compressed-tar", "application/x-xz-compressed-tar",
                    "application/x-bzip-compressed-tar", "application/x-zstd-compressed-tar", "application/gzip", "application/x-gzip",
                    "application/vnd.appimage", "application/x-iso9660-appimage")      # offered, never the default
 
