@@ -169,7 +169,11 @@ pointing outside its folder, and any NAME already in use, except one made by
 .B sbx install
 earlier: that one is replaced after asking (not with
 .BR \-\-yes ,
-nor while it runs); the same archive again changes nothing. An AppImage is unpacked by
+nor while it runs); the same archive again changes nothing. Files added or changed in
+.I ~/Apps/NAME
+since the last install, such as saves, are copied into the new version unless it has a file of the same name (not for
+.B \-\-compressed
+installs). An AppImage is unpacked by
 .B unsquashfs
 in a sandbox with no network and no home, is started through its
 .B AppRun

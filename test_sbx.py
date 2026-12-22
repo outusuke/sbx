@@ -2369,6 +2369,12 @@ class Units(unittest.TestCase):
         cwd, binds, _ = self.start_in("Games/Crash3/game", {}, "net=0\nfolder=1\nsound=0\n")
         self.assertEqual(cwd, f"{h}/Games/Crash3"); self.assertIn(f"{h}/Games/Crash3", binds)
 
+    def test_a_read_only_share_of_a_folder_named_after_the_program_is_not_called_read_write(self):
+        h = self.home
+        _, binds, warned = self.start_in("Games/G-Diffuser/G-Diffuser", {}, f"read_only={h}/Games/G-Diffuser\n")
+        self.assertNotIn(f"{h}/Games/G-Diffuser", binds)
+        self.assertFalse([w for w in warned if "read-write" in w], warned)
+
     def test_folder_refuses_downloads_and_the_home_folder_and_says_why(self):
         h = self.home
         for rel in ("game", "Downloads/game", "Desktop/game", ".local/bin/game"):
@@ -3653,11 +3659,34 @@ class Install(unittest.TestCase):
         try: code, out, err = self.call("cmd_install", tar)
         finally: S["shutil"].which = real
         self.assertIsNone(code, err); self.assertEqual(asked, [("anki", f"{h}/Apps/anki")])
-        self.assertFalse(os.path.exists(f"{h}/Apps/anki/marker")); self.assertTrue(os.path.isfile(f"{h}/Apps/anki/anki"))
+        self.assertTrue(os.path.isfile(f"{h}/Apps/anki/marker")); self.assertTrue(os.path.isfile(f"{h}/Apps/anki/anki"))
         self.assertTrue(S["is_sbx_link"](f"{h}/.local/bin/anki"))
         self.assertTrue(os.path.isfile(f"{h}/.config/sbx/installed/anki")); self.assertTrue(os.path.isfile(f"{h}/.local/share/applications/anki.desktop"))
         self.assertTrue(os.path.isdir(f"{h}/.sbx-homes/anki")); self.assertTrue(os.path.isfile(f"{h}/.config/sbx/apps/anki.conf"))
         self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [])
+
+    def test_updating_keeps_what_was_written_since_the_install(self):
+        h, S = self.home, self.S
+        exe = (self.dynamic_elf(), 0o755)
+        folder, tar = self.program(files={"anki": exe, "lib/a.so": (b"x", 0o644), "lib/dropped.so": (b"x", 0o644)})
+        self.assertIsNone(self.call("cmd_install", tar)[0])
+        os.remove(f"{folder}/lib/dropped.so"); shutil.rmtree(folder); self.program(files={"anki": exe, "lib/a.so": (b"x", 0o644)})
+        S["ask_to_replace"] = lambda n, d: True
+        S["shutil"].which, real = (lambda n: None if n == "gio" else real(n)), S["shutil"].which
+        self.addCleanup(setattr, S["shutil"], "which", real)
+        app = f"{h}/Apps/anki"; time.sleep(0.05)
+        os.makedirs(f"{app}/saves")
+        for rel in ("saves/one", "lib/a.so"):
+            with open(f"{app}/{rel}", "w") as f: f.write("mine")
+        os.symlink("/etc/hostname", f"{app}/saves/link")
+        for n in (1, 2):
+            os.utime(tar, ns=(n, n))
+            code, out, err = self.call("cmd_install", tar); self.assertIsNone(code, err)
+            self.assertIn("kept 1 file ", out, n)
+            with open(f"{app}/saves/one") as f: self.assertEqual(f.read(), "mine")
+            with open(f"{app}/lib/a.so") as f: self.assertEqual(f.read(), "x", "the new version's file wins")
+            self.assertFalse(os.path.lexists(f"{app}/saves/link"))
+            self.assertFalse(os.path.exists(f"{app}/lib/dropped.so"), "came with the old version")
 
     def test_installing_over_our_own_install_trashes_the_old_one_when_gio_exists(self):
         S = self.S; tar = self.installed_anki(); calls = []

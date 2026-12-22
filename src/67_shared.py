@@ -152,4 +152,6 @@ def keep_portable_home(name):
             die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
         finally:
             for fd in fds: os.close(fd)
+    st = os.stat(f"{INSTALLED}/{name}")
     with open(f"{INSTALLED}/{name}", "a") as f: f.write("home=copied\n")
+    os.utime(f"{INSTALLED}/{name}", ns=(st.st_atime_ns, st.st_mtime_ns))     # updates use this date to find what was written since

@@ -421,6 +421,7 @@ def cmd_install(a):
     tmp = new = look = inner = None
     companions = packed = False
     ask_packed = compressed and not appimage
+    kept = []
     if ask_packed: compressed = False      # decided once we know the archive or folder holds an AppImage
     placed = False                                                          # until then an older install must survive a failure
 
@@ -474,6 +475,7 @@ def cmd_install(a):
             if old and old != ident:       # same file name, other app: it would inherit this one's data and settings
                 die(f"{name} is '{old}', but this file " + (f"calls itself '{ident}'" if ident else "doesn't say what it is")
                     + f". To replace it anyway: sbx uninstall {name}, then install")
+        if replace and not compressed: kept = carry_over(name, dest, root)
         if replace: remove_old()                                             # after the checks, so a bad file keeps the old one
         if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
         if compressed:
@@ -525,10 +527,15 @@ def cmd_install(a):
                                                      + (f"bundle={inner}\n" if packed else "")
                                                      + (f"origin={os.path.abspath(src)}\n" if compressed and "\n" not in src else "")
                                                      + (f"appname={ident}\n" if ident else ""))
+        if kept:
+            # date the record before the copies, so the next update keeps them too
+            t = min(os.lstat(f"{dest}/{x}").st_ctime_ns for x in kept) - 1
+            os.utime(f"{INSTALLED}/{name}", ns=(t, t))
+            print(f"kept {len(kept)} file{'s' if len(kept) != 1 else ''} written since the last install: " + ", ".join(sorted(kept)[:3]) + (", ..." if len(kept) > 3 else ""))
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(shared)}\n")
-            if not companions: print(f"wrote {tilde(conf)}: the program's folder is shared read-only. If it must write there, change that line to folder=1")
+            if not companions: print(f"wrote {tilde(conf)}: saves in your home go to {tilde(HOMES)}/{name}; {tilde(dest)} is read-only. If it saves beside its own files, change that line to folder=1")
         elif conf_shares(conf, shared):
             print(f"kept your settings in {tilde(conf)} (they already share {tilde(shared)})")
         else:                                                              # left over from an earlier install: add the line the program needs, keep the rest
@@ -543,7 +550,7 @@ def cmd_install(a):
             with open(conf) as f: text = f.read()
             if not re.search(r"^folder\s*=", text, re.M):
                 with open(conf, "a") as f: f.write("folder=1\n")
-                warn(f"{name} can read and write {tilde(dest)}, where its files are (turn off: folder=0 in {tilde(conf)})")
+                warn(f"{name} can read and write {tilde(dest)}, where its files are; they are kept when you update (turn off: folder=0 in {tilde(conf)})")
         if want_link: cmd_link([name])
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
@@ -578,6 +585,29 @@ def cmd_install(a):
         except OSError: pass
         raise
 
+
+
+def carry_over(name, old, new):
+    """Copy into NEW the files added or changed in OLD since NAME was installed, unless NEW has its own. Returns their relative paths."""
+    if installed_image(name) and not installed_value(name, "bundle"): return []
+    since, launcher = os.stat(f"{INSTALLED}/{name}").st_mtime_ns, installed_launcher(name)
+    base, kept = os.path.realpath(new) + "/", []
+    for d, dirs, files in os.walk(old):
+        dirs[:] = [x for x in dirs if x != BUNDLE]
+        for n in files:
+            p = os.path.join(d, n)
+            rel = os.path.relpath(p, old)
+            to, st = os.path.join(new, rel), os.lstat(p)
+            # ctime, so a file copied in with its old date still counts
+            if not stat.S_ISREG(st.st_mode) or st.st_ctime_ns <= since or p == launcher or os.path.lexists(to) or appimage_kind(p): continue
+            if not (os.path.realpath(os.path.dirname(to)) + "/").startswith(base): continue
+            try:
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                shutil.copy2(p, to)
+            except (FileExistsError, NotADirectoryError): continue     # the new version has a file where a folder was
+            except OSError as e: die(f"couldn't keep {rel} ({e.strerror or e}); the old install is unchanged")
+            kept.append(rel)
+    return kept
 
 
 def move_to_trash(path):
