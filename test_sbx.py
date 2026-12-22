@@ -5406,7 +5406,7 @@ class Gui(unittest.TestCase):
         self.assertEqual(kw["title"], "Missing: ~/Downloads/Crash"); self.assertIn("The recorded file is gone", kw["subtitle"])
 
     def test_the_program_page_names_the_image_of_a_compressed_install(self):
-        G = self.G; adw = G["Adw"]; apps = G["APPS"]; img = f"{apps}/.images/game.AppImage"
+        G = self.G; adw = G["Adw"]; apps = f"{G['HOME']}/Apps"; img = f"{apps}/.images/game.AppImage"
         os.makedirs(f"{apps}/.images"); os.makedirs(G["INSTALLED"], exist_ok=True)
         with open(img, "w") as f: f.write("x")
         with open(f"{G['INSTALLED']}/game", "w") as f: f.write(f"{apps}/game/AppRun\nimage={img}\n")
