@@ -2375,6 +2375,13 @@ class Units(unittest.TestCase):
         self.assertNotIn(f"{h}/Games/G-Diffuser", binds)
         self.assertFalse([w for w in warned if "read-write" in w], warned)
 
+    def test_folder_overrides_the_read_only_line_of_an_installed_folder(self):
+        h = self.home; self.S["APPS"] = f"{h}/Apps"
+        _, binds, _ = self.start_in("Apps/game/game", {}, f"read_only={h}/Apps/game\nfolder=1\n")
+        self.assertIn(f"{h}/Apps/game", binds)
+        _, binds, _ = self.start_in("Apps/game/game", {"read_only": [f"{h}/Apps/game"]}, "folder=1\n")
+        self.assertNotIn(f"{h}/Apps/game", binds, "--read-only still wins")
+
     def test_folder_refuses_downloads_and_the_home_folder_and_says_why(self):
         h = self.home
         for rel in ("game", "Downloads/game", "Desktop/game", ".local/bin/game"):

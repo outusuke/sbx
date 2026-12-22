@@ -41,7 +41,10 @@ def build(prog, args, live=False, o=None):
             cwd = auto = d
     ok = cfg["allow_sensitive"]
     rw = [p for p in [share_path(x, False, ok) for x in cfg["whitelist"]] + [share_path(x, True, ok) for x in o.get("whitelist", [])] if p]
-    ro = [p for p in [share_path(x, False, ok) for x in cfg["read_only"]] + [share_path(x, True, ok) for x in o.get("read_only", [])] if p]
+    ro = [p for p in [share_path(x, False, ok) for x in cfg["read_only"]] if p]
+    # your own folder=1 beats the read_only= line sbx install wrote, but not --read-only
+    if cfg["folder"] and src["folder"] != "default.conf" and cwd == os.path.realpath(f"{APPS}/{name}"): ro = [p for p in ro if p != cwd]
+    ro += [p for p in [share_path(x, True, ok) for x in o.get("read_only", [])] if p]
     if live and auto and auto not in ro:      # a read_only= line wins over the automatic share
         warn(f"{name} starts in {tilde(auto)} and shares it read-write, because the folder is named after the program. Turn off with folder=0 (apps/{name}.conf, or sbx-gui).")
     allow = [n for n in cfg["allow_syscall"] if syscall_ok(n)]

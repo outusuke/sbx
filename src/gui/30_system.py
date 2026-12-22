@@ -418,6 +418,12 @@ def is_installed_folder(name, path):
     return os.path.normpath(p) == f"{HOME}/Apps/{name}"
 
 
+def writable_by_switch(name, path):
+    """True if "Start in the program's own folder" makes this installed program's read_only row writable."""
+    if not name or not is_installed_folder(name, path) or parse(name)[0].get("folder") is not True: return False
+    return os.path.dirname(installed_launcher(name) or "") == f"{HOME}/Apps/{name}"
+
+
 def start_command(name):
     """(the sbx command that starts NAME from the window, or None, and why not). A program made by sbx install starts from the launcher it recorded. A program in your PATH starts by its name. One that is not (a
     downloaded game) starts from the file sbx recorded for it, as `sbx open` does when you use Open With; a name that was given with --name

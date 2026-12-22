@@ -535,7 +535,7 @@ def cmd_install(a):
         if fix == "fresh" or not os.path.exists(conf):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as f: f.write(f"read_only={tilde(shared)}\n")
-            if not companions: print(f"wrote {tilde(conf)}: saves in your home go to {tilde(HOMES)}/{name}; {tilde(dest)} is read-only. If it saves beside its own files, change that line to folder=1")
+            if not companions: print(f"wrote {tilde(conf)}: saves in your home go to {tilde(HOMES)}/{name}; {tilde(dest)} is read-only. If it saves beside its own files, add folder=1")
         elif conf_shares(conf, shared):
             print(f"kept your settings in {tilde(conf)} (they already share {tilde(shared)})")
         else:                                                              # left over from an earlier install: add the line the program needs, keep the rest

@@ -544,7 +544,7 @@ class Win(Adw.ApplicationWindow):
         searchbar.connect("notify::search-mode-enabled", closed)
         page.add(self.limits_group(scope, refresh_tech))
         page.add(self.share_group(scope, refresh_tech))
-        for grp in self.folders_group(scope, refresh_tech): page.add(grp)
+        for grp in self.folders_group(scope, refresh_tech, page_rows): page.add(grp)
         page.add(self.env_group(scope, refresh_tech))
         page.add(self.talk_group(scope, refresh_tech))
         if scope is not None: page.add(self.storage_group(scope))
@@ -1233,7 +1233,7 @@ class Win(Adw.ApplicationWindow):
         show()
         return g
 
-    def folders_group(self, scope, on_change=None):
+    def folders_group(self, scope, on_change=None, page_rows=None):
         """One list of shared folders and files, in the order of the settings file. Each row has a button that says Read only or Read and write and flips it, and a button to stop sharing it."""
         g = Adw.PreferencesGroup(title="Shared folders and files",
                                  description="Everything not listed here is read-only or hidden from the program.")
@@ -1278,6 +1278,9 @@ class Win(Adw.ApplicationWindow):
                     self.toasts.add_toast(t)
                     GLib.idle_add(refill)
                 mode.connect("clicked", flip)
+                if ro and writable_by_switch(scope, v):
+                    mode.set_label("Read and write"); mode.set_sensitive(False)
+                    r.set_subtitle("Writable while “Start in the program's own folder” is on.")
                 r.add_suffix(mode)
                 if mine:
                     r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be removed"))
@@ -1309,6 +1312,7 @@ class Win(Adw.ApplicationWindow):
             box.append(b)
         g.set_header_suffix(box)
         refill()
+        if page_rows is not None: page_rows.append(refill)      # the folder switch changes how a row reads
         return [g, inherited] if scope is not None else [g]
 
     def env_group(self, scope, on_change=None):

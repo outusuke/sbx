@@ -582,7 +582,11 @@ starts the program in the folder its file sits in and shares that folder read\-w
 run from there, but kept in the settings file (and a switch in sbx\-gui). It is for programs that read or create files in
 the folder they start in. Only a folder of its own works: a program in your home, Downloads, Desktop, Documents or another
 general folder, in a hidden folder, or outside your home and /tmp, starts in its private home as before and sbx warns why.
-Put such a program in a subfolder. An explicit
+Put such a program in a subfolder. For a program made by
+.BR "sbx install" ,
+setting folder=1 for it also overrides the read_only= line for its
+.I ~/Apps/NAME
+folder. An explicit
 .B \-\-here
 wins over it.
 .PP
