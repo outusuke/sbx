@@ -98,7 +98,10 @@ def tee_stderr(fd, name, x11_seen=None, out=None):
 
 
 def run(prog, args, opts):
-    name = None if os.environ.get("SBX_ACTIVE") or os.geteuid() == 0 else compressed_name(prog)
+    host = not os.environ.get("SBX_ACTIVE") and os.geteuid() != 0
+    p = os.path.abspath(prog)
+    if host and p.startswith(APPS + "/"): keep_portable_home(p[len(APPS) + 1:].split("/")[0])     # for older installs
+    name = compressed_name(prog) if host else None
     held = mount_image(name) if name else None
     try: run_program(prog, args, opts)
     finally:

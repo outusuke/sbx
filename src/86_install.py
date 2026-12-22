@@ -560,6 +560,7 @@ def cmd_install(a):
         path, icon = write_install_launcher(name, main, me)
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         if packed: fuse_unmount(shared)
+        keep_portable_home(name)
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
         if compressed:
             fuse_unmount(dest)
@@ -623,6 +624,7 @@ def cmd_uninstall(a):
         if not sys.stdin.isatty(): die("not asking without a terminal; add --yes")
         if input(f"{'Move to the Trash' if trash and inside else 'Delete'} {tilde(dest) if inside else 'the install record'} of '{name}', its link and its menu entry? Its private home stays. [y/N] ").strip().lower() not in ("y", "yes"):
             die("nothing deleted", 0)
+    if inside: keep_portable_home(name)
     image = installed_image(name)
     bundled = installed_value(name, "bundle")
     if image and bundled and os.path.isdir(dest) and not os.path.islink(dest):

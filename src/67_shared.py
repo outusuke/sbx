@@ -65,3 +65,91 @@ def share_mounts(name, text, live):
         out.append((own, f"{HOME}/{rel}"))
     if live and moved: warn(f"moved {moved} item{'s' if moved != 1 else ''} from the private home's shared folders into <folder>/sbx/{name}" + (f"; {left} left in place (the name is taken there)" if left else ""))
     return out
+
+
+FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+def copy_new_file(e, src, dst, st):
+    with os.fdopen(os.open(e, FILE_FLAGS, dir_fd=src), "rb") as f:
+        try: fd = os.open(e, os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.st_mode & 0o777 | 0o600, dir_fd=dst)
+        except FileExistsError:
+            old = os.stat(e, dir_fd=dst, follow_symlinks=False)
+            if not stat.S_ISREG(old.st_mode) or old.st_size != st.st_size: return False
+            with os.fdopen(os.open(e, FILE_FLAGS, dir_fd=dst), "rb") as g:
+                while True:
+                    one = f.read(1 << 20)
+                    if one != g.read(1 << 20): return False
+                    if not one: return True
+        try:
+            with os.fdopen(fd, "wb") as g: shutil.copyfileobj(f, g)
+            os.utime(e, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst)
+        except BaseException:
+            os.unlink(e, dir_fd=dst); raise              # half a save is worse than none
+    return True
+
+
+def copy_missing(src, dst):
+    full = True                                          # False once dst has different data under a name
+    for e in os.listdir(src):
+        st = os.stat(e, dir_fd=src, follow_symlinks=False)
+        if stat.S_ISREG(st.st_mode):
+            full &= copy_new_file(e, src, dst, st)
+        elif stat.S_ISLNK(st.st_mode):
+            to = os.readlink(e, dir_fd=src)
+            try: os.symlink(to, e, dir_fd=dst)
+            except FileExistsError:
+                try: full &= os.readlink(e, dir_fd=dst) == to
+                except OSError: full = False
+        elif stat.S_ISDIR(st.st_mode):
+            try: os.mkdir(e, 0o700, dir_fd=dst)
+            except FileExistsError: pass
+            try: d = os.open(e, FOLDER_FLAGS, dir_fd=dst)
+            except NotADirectoryError: full = False; continue
+            try:
+                s = os.open(e, FOLDER_FLAGS, dir_fd=src)
+                try: full &= copy_missing(s, d)
+                finally: os.close(s)
+            finally: os.close(d)
+    return full
+
+
+def portable_homes(name):
+    dest, out = f"{APPS}/{name}", []
+    inner = installed_value(name, "bundle")             # a compressed one has no X.AppImage to go by
+    for d, dirs, _files in os.walk(dest):
+        if BUNDLE in dirs: dirs.remove(BUNDLE)
+        for e in dirs:
+            p = f"{d}/{e}"
+            if e.lower().endswith(".appimage.home") or (inner and p == f"{dest}/{inner}.home"): out.append(p)
+    return out
+
+
+def keep_portable_home(name):
+    dest = f"{APPS}/{name}"
+    if not installed_launcher(name) or installed_value(name, "home") or not os.path.isdir(f"{dest}/{BUNDLE}"): return
+    for src in portable_homes(name):
+        if not os.path.realpath(src).startswith(os.path.realpath(dest) + "/"):
+            warn(f"{tilde(src)} is a link out of {tilde(dest)}; not copied"); continue
+        home, fds = f"{HOMES}/{name}", []
+        try:
+            os.makedirs(home, mode=0o700, exist_ok=True)
+            fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
+            fds += [os.open(home, FOLDER_FLAGS)]
+            if not copy_missing(*fds):
+                # both versions are wanted: keep the whole folder beside what is already there
+                n = 0
+                while True:
+                    side = os.path.basename(src) + (f".{n}" if n else ""); n += 1
+                    try: os.mkdir(side, 0o700, dir_fd=fds[1])
+                    except FileExistsError: pass
+                    try: fds.append(os.open(side, FOLDER_FLAGS, dir_fd=fds[1]))
+                    except NotADirectoryError: continue
+                    if copy_missing(fds[0], fds[-1]): break
+                warn(f"{name}: some files in {tilde(src)} differ from those in {tilde(home)}; yours were not overwritten, and a full copy is in {tilde(f'{home}/{side}')}")
+        except OSError as e:
+            die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
+        finally:
+            for fd in fds: os.close(fd)
+    with open(f"{INSTALLED}/{name}", "a") as f: f.write("home=copied\n")

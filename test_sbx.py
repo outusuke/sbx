@@ -3246,21 +3246,58 @@ class Install(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [])
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0]); self.assertFalse(os.path.exists(app))
 
-    def test_a_bundled_appimage_uses_its_portable_home(self):
-        app = f"{self.home}/Apps/ship"
+    def portable(self, files):
         archive = self.bundle()
-        os.makedirs(f"{self.dl}/ship/ship.appimage.home/.config")
+        top = f"{self.dl}/ship/ship.appimage.home"
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(f"{top}/{rel}"), exist_ok=True)
+            with open(f"{top}/{rel}", "w") as f: f.write(text)
         subprocess.run(["tar", "-cf", archive, "-C", f"{self.dl}/ship", "."], check=True)
-        self.assertIsNone(self.call("cmd_install", archive)[0])
+        return archive
 
-        def home_inside():
-            with contextlib.redirect_stderr(io.StringIO()):
-                cmd = self.S["build"](f"{app}/.sbx-appimage/AppRun", [], False, {"name": "ship"})[1]
-            return [cmd[i + 2] for i, x in enumerate(cmd[:-2]) if x == "--setenv" and cmd[i + 1] == "HOME"]
-        self.assertEqual(home_inside(), [f"{app}/ship.appimage.home"])
-        with open(f"{self.home}/.config/sbx/apps/ship.conf") as f: conf = f.read()
-        with open(f"{self.home}/.config/sbx/apps/ship.conf", "w") as f: f.write(conf.replace("folder=1", "folder=0"))
-        self.assertEqual(home_inside(), [self.home])
+    def read(self, path):
+        with open(path) as f: return f.read()
+
+    def test_a_portable_home_is_copied_into_the_private_home(self):
+        app, home = f"{self.home}/Apps/ship", f"{self.home}/.sbx-homes/ship"
+        self.assertIsNone(self.call("cmd_install", self.portable({".config/a": "shipped"}))[0])
+        self.assertEqual(self.read(f"{home}/.config/a"), "shipped")
+        with contextlib.redirect_stderr(io.StringIO()):
+            cmd = self.S["build"](f"{app}/.sbx-appimage/AppRun", [], False, {"name": "ship"})[1]
+        self.assertEqual([cmd[i + 2] for i, x in enumerate(cmd[:-2]) if x == "--setenv" and cmd[i + 1] == "HOME"], [self.home])
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
+        self.assertEqual(self.read(f"{home}/.config/a"), "shipped")
+
+    def test_a_portable_home_never_overwrites_or_follows_links(self):
+        home, out = f"{self.home}/.sbx-homes/ship", f"{self.home}/outside"
+        os.makedirs(home); os.makedirs(out); os.symlink(out, f"{home}/linked")
+        with open(f"{home}/save", "w") as f: f.write("mine")
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "theirs", "linked/x": "1", "new": "2"}))[0])
+        self.assertEqual(self.read(f"{home}/save"), "mine")
+        self.assertEqual(self.read(f"{home}/new"), "2")
+        self.assertEqual(os.listdir(out), [])
+        self.assertEqual(self.read(f"{home}/ship.appimage.home/save"), "theirs")
+        self.assertEqual(self.read(f"{home}/ship.appimage.home/linked/x"), "1")
+
+    def test_a_compressed_install_keeps_its_portable_home(self):
+        self.fuse_or_skip(); self.S["image_tools"] = self.real_image_tools
+        app, home = f"{self.home}/Apps/ship", f"{self.home}/.sbx-homes/ship"
+        self.addCleanup(lambda: self.S["is_mounted"](f"{app}/.sbx-appimage") and self.S["fuse_unmount"](f"{app}/.sbx-appimage"))
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "1"}), "--compressed")[0])
+        self.assertTrue(self.S["installed_image"]("ship"))
+        self.assertEqual(self.read(f"{home}/save"), "1")
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
+        self.assertEqual(self.read(f"{home}/save"), "1")
+
+    def test_an_older_install_keeps_its_portable_home(self):
+        app, home = f"{self.home}/Apps/ship", f"{self.home}/.sbx-homes/ship"
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "1"}))[0])
+        record = f"{self.home}/.config/sbx/installed/ship"
+        text = self.read(record).replace("home=copied\n", "")
+        with open(record, "w") as f: f.write(text)
+        with open(f"{app}/ship.appimage.home/later", "w") as f: f.write("2")
+        self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
+        self.assertEqual(self.read(f"{home}/later"), "2")
 
     def test_install_a_7z_with_an_appimage_and_its_portable_home(self):
         tool = shutil.which("7z") or shutil.which("7zz")
