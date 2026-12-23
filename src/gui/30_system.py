@@ -421,7 +421,10 @@ def is_installed_folder(name, path):
 def writable_by_switch(name, path):
     """True if "Start in the program's own folder" makes this installed program's read_only row writable."""
     if not name or not is_installed_folder(name, path) or parse(name)[0].get("folder") is not True: return False
-    return os.path.dirname(installed_launcher(name) or "") == f"{HOME}/Apps/{name}"
+    top = f"{HOME}/Apps/{name}"
+    p = HOME + path[1:] if path.startswith("~/") else path
+    # an unpacked AppImage starts in the folder around it, which stays writable
+    return os.path.normpath(p) == top and os.path.dirname(installed_launcher(name) or "") in (top, f"{top}/.sbx-appimage")
 
 
 def start_command(name):

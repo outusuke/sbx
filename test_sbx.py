@@ -5629,6 +5629,24 @@ class Gui(unittest.TestCase):
         adw.ActionRow.reset_mock(); G["Win"].env_group(win, "app")
         adw.ActionRow.assert_not_called()
 
+    def test_the_switch_shows_the_folder_around_an_unpacked_appimage_as_writable(self):
+        G = self.G; gtk = G["Gtk"]; adw = G["Adw"]; app = f"{G['HOME']}/Apps/app"
+        for d in (G["APPS"], G["INSTALLED"], f"{app}/.sbx-appimage"): os.makedirs(d, exist_ok=True)
+        open(f"{app}/.sbx-appimage/AppRun", "w").close()
+        with open(f"{G['INSTALLED']}/app", "w") as f: f.write(f"{app}/.sbx-appimage/AppRun\n")
+        btns = []
+        gtk.Button.side_effect = lambda **kw: btns.append(mock.MagicMock(kw=kw)) or btns[-1]
+        self.addCleanup(setattr, gtk.Button, "side_effect", None)
+        for folder, want in ((1, ["~/Apps/app", "~/Apps/app/.sbx-appimage"]), (0, ["~/Apps/app/.sbx-appimage"])):
+            with open(f"{G['APPS']}/app.conf", "w") as f: f.write(f"read_only=~/Apps/app/.sbx-appimage\nfolder={folder}\n")
+            btns.clear(); adw.ActionRow.reset_mock(); G["Win"].folders_group(mock.MagicMock(), "app")
+            self.assertEqual([c.kwargs["title"] for c in adw.ActionRow.call_args_list], want)
+            modes = [b for b in btns if b.kw.get("label") in ("Read only", "Read and write")]
+            if folder:
+                modes[0].set_label.assert_called_with("Read and write"); modes[0].set_sensitive.assert_called_with(False)
+            modes[-1].set_sensitive.assert_not_called()
+        self.assertFalse(G["writable_by_switch"]("app", "~/Apps/app/.sbx-appimage"))
+
     def test_forgetting_a_program_made_by_sbx_install_uninstalls_it_first(self):
         G = self.G; win = mock.MagicMock(); run = G["subprocess"]
         win.run_uninstall = lambda name: G["Win"].run_uninstall(win, name)

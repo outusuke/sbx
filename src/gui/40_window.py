@@ -1258,7 +1258,12 @@ class Win(Adw.ApplicationWindow):
                         inherited.add(r); inh_rows.append(r)
                 inherited.set_visible(bool(inh_rows))
             size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)                  # the two labels are not equally wide; the buttons are
-            for key, v in shared_items(scope):
+            items = list(shared_items(scope))
+            top = f"~/Apps/{scope}"
+            # writable through the switch even when no settings line lists it
+            if writable_by_switch(scope, top) and not any(os.path.normpath(v) in (top, HOME + top[1:]) for _, v in items):
+                items.insert(0, ("read_only", top))
+            for key, v in items:
                 mine = is_installed_folder(scope, v)
                 r = Adw.ActionRow(title=v, use_markup=False, **({"subtitle": INSTALLED_NOTE} if mine else {}))
                 ro = key == "read_only"
