@@ -67,7 +67,7 @@ def build(prog, args, live=False, o=None):
     rt = runtime_dir()
     tag = f"{rt}/sbx/{os.getpid() if live else 'PID'}"
     inst = f"{rt}/.flatpak/{os.getpid() if live else 'PID'}"      # the portal looks the program up here, by the pid in bwrapinfo.json (as it does for a flatpak)
-    state = {"proxy": None, "bus": tag + ".bus", "a11y": None, "a11y_bus": tag + ".a11y", "system": None, "system_bus": tag + ".system", "files": [], "fds": [], "keep": [], "wl": None, "cleanup": [], "prefix": [], "wrap": []}
+    state = {"proxy": None, "bus": tag + ".bus", "a11y": None, "a11y_bus": tag + ".a11y", "system": None, "system_bus": tag + ".system", "files": [], "fds": [], "keep": [], "wl": None, "cleanup": [], "prefix": [], "wrap": [], "share_lock": None, "shares": []}
     wrapfiles = []          # files the shell in front of bwrap opens as descriptors when pasta is used, which closes inherited ones: (descriptor, "<" or ">", path)
     env = {"HOME": HOME, "USER": USER, "LOGNAME": USER, "PATH": sandbox_path(), "XDG_RUNTIME_DIR": rt, "SBX_ACTIVE": "1"}
     for k in ENV_KEEP:
@@ -246,7 +246,9 @@ def build(prog, args, live=False, o=None):
         if os.path.isdir(d): a += ["--tmpfs", d]
     a += ["--tmpfs", HOME] if cfg["private"] else ["--bind", f"{HOMES}/{name}", HOME]     # private=1: erased on exit
     if not cfg["private"]:
-        for own, dst in share_mounts(name, cfg["share_dirs"], live): a += ["--bind", own, dst]
+        if live: state["share_lock"] = hold_shares(name)
+        for own, dst in share_mounts(name, cfg["share_dirs"], live):
+            a += ["--bind", own, dst]; state["shares"].append(own)
     for i in range(0, len(late), 3): mount(late[i], late[i + 1], late[i + 2])
     if gui and cfg["theme"]:
         for rel in THEME: mount("--ro-bind-try", f"{HOME}/{rel}")

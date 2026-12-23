@@ -35,6 +35,32 @@ def share_move(old, new):
     return moved, left
 
 
+def hold_shares(name):
+    """A lock every run of NAME holds, so only the last one out removes its empty folders. None if it can't be taken."""
+    try:
+        os.makedirs(f"{runtime_dir()}/sbx", mode=0o700, exist_ok=True)
+        fd = os.open(f"{runtime_dir()}/sbx/share-{name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+    except OSError:
+        return None
+    return fd
+
+
+def drop_empty_shares(lock, folders):
+    """Remove the empty FOLDERS of a run that ended, then their sbx/ parent if that is empty too."""
+    if lock is None: return
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # fails while another run of this program is up
+        for own in folders:
+            for p in (own, os.path.dirname(own)):
+                try: os.rmdir(p)                              # refuses anything that isn't empty
+                except OSError: break
+    except OSError:
+        pass
+    finally:
+        os.close(lock)
+
+
 def share_mounts(name, text, live):
     """[(folder for this program, path inside the sandbox)] to bind after the private home. live=True also makes the folders (mode
     0700) and moves what the private home already holds there. A folder that isn't safe to use (sbx or sbx/NAME is a link or not
@@ -51,11 +77,16 @@ def share_mounts(name, text, live):
         elif os.path.realpath(inside) != f"{home}/{rel}": why = f"{tilde(inside)} is behind a link"
         else: why = None
         if why is None and live:
-            try:
-                for p in (base, own):
-                    if not os.path.isdir(p): os.mkdir(p, 0o700)
-            except OSError as e:
-                why = f"can't make {tilde(own)} ({e.strerror})"
+            for again in (True, True, False):
+                try:
+                    for p in (base, own):
+                        if not os.path.isdir(p): os.mkdir(p, 0o700)
+                except FileNotFoundError as e:
+                    if again: continue                        # another program closing just removed an empty sbx/
+                    why = f"can't make {tilde(own)} ({e.strerror})"
+                except OSError as e:
+                    why = f"can't make {tilde(own)} ({e.strerror})"
+                break
         if why:
             if live: warn(f"share_dirs: {rel} stays in the private home: {why}")
             continue

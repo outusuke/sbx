@@ -3159,6 +3159,18 @@ class Units(unittest.TestCase):
         self.share_env('XDG_DOWNLOAD_DIR="$HOME/Documentos"\nXDG_DOCUMENTS_DIR="$HOME/Documentos"\nXDG_MUSIC_DIR="$HOME/Documentos/Musica"\n')
         self.assertEqual(S["share_hosts"](list(S["SHARE_DIRS"])), [f"{self.home}/Documentos"])
 
+    def test_the_last_run_removes_only_empty_shared_folders(self):
+        S = self.S; self.share_env(); h = self.home
+        S["runtime_dir"] = lambda: f"{self.tmp}/run"
+        one, two = S["hold_shares"]("tool"), S["hold_shares"]("tool")
+        folders = [own for own, _ in S["share_mounts"]("tool", S["SHARE_DEFAULT"], True)]
+        self.write("Documentos/sbx/tool/.keep", "")
+        S["drop_empty_shares"](one, folders)
+        self.assertTrue(all(os.path.isdir(p) for p in folders), "another run is up")
+        S["drop_empty_shares"](two, folders)
+        self.assertFalse(os.path.exists(f"{h}/Transferencias/sbx"))
+        self.assertTrue(os.path.isfile(f"{h}/Documentos/sbx/tool/.keep"))
+
     def test_clean_deletes_only_the_private_home_and_never_the_shared_folders(self):
         S = self.S; self.share_env()
         self.write(".sbx-homes/tool/x"); self.write("Transferencias/sbx/tool/keep.txt", "mine")

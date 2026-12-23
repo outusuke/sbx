@@ -1887,6 +1887,32 @@ def share_move(old, new):
     return moved, left
 
 
+def hold_shares(name):
+    """A lock every run of NAME holds, so only the last one out removes its empty folders. None if it can't be taken."""
+    try:
+        os.makedirs(f"{runtime_dir()}/sbx", mode=0o700, exist_ok=True)
+        fd = os.open(f"{runtime_dir()}/sbx/share-{name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+    except OSError:
+        return None
+    return fd
+
+
+def drop_empty_shares(lock, folders):
+    """Remove the empty FOLDERS of a run that ended, then their sbx/ parent if that is empty too."""
+    if lock is None: return
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # fails while another run of this program is up
+        for own in folders:
+            for p in (own, os.path.dirname(own)):
+                try: os.rmdir(p)                              # refuses anything that isn't empty
+                except OSError: break
+    except OSError:
+        pass
+    finally:
+        os.close(lock)
+
+
 def share_mounts(name, text, live):
     """[(folder for this program, path inside the sandbox)] to bind after the private home. live=True also makes the folders (mode
     0700) and moves what the private home already holds there. A folder that isn't safe to use (sbx or sbx/NAME is a link or not
@@ -1903,11 +1929,16 @@ def share_mounts(name, text, live):
         elif os.path.realpath(inside) != f"{home}/{rel}": why = f"{tilde(inside)} is behind a link"
         else: why = None
         if why is None and live:
-            try:
-                for p in (base, own):
-                    if not os.path.isdir(p): os.mkdir(p, 0o700)
-            except OSError as e:
-                why = f"can't make {tilde(own)} ({e.strerror})"
+            for again in (True, True, False):
+                try:
+                    for p in (base, own):
+                        if not os.path.isdir(p): os.mkdir(p, 0o700)
+                except FileNotFoundError as e:
+                    if again: continue                        # another program closing just removed an empty sbx/
+                    why = f"can't make {tilde(own)} ({e.strerror})"
+                except OSError as e:
+                    why = f"can't make {tilde(own)} ({e.strerror})"
+                break
         if why:
             if live: warn(f"share_dirs: {rel} stays in the private home: {why}")
             continue
@@ -2075,7 +2106,7 @@ def build(prog, args, live=False, o=None):
     rt = runtime_dir()
     tag = f"{rt}/sbx/{os.getpid() if live else 'PID'}"
     inst = f"{rt}/.flatpak/{os.getpid() if live else 'PID'}"      # the portal looks the program up here, by the pid in bwrapinfo.json (as it does for a flatpak)
-    state = {"proxy": None, "bus": tag + ".bus", "a11y": None, "a11y_bus": tag + ".a11y", "system": None, "system_bus": tag + ".system", "files": [], "fds": [], "keep": [], "wl": None, "cleanup": [], "prefix": [], "wrap": []}
+    state = {"proxy": None, "bus": tag + ".bus", "a11y": None, "a11y_bus": tag + ".a11y", "system": None, "system_bus": tag + ".system", "files": [], "fds": [], "keep": [], "wl": None, "cleanup": [], "prefix": [], "wrap": [], "share_lock": None, "shares": []}
     wrapfiles = []          # files the shell in front of bwrap opens as descriptors when pasta is used, which closes inherited ones: (descriptor, "<" or ">", path)
     env = {"HOME": HOME, "USER": USER, "LOGNAME": USER, "PATH": sandbox_path(), "XDG_RUNTIME_DIR": rt, "SBX_ACTIVE": "1"}
     for k in ENV_KEEP:
@@ -2254,7 +2285,9 @@ def build(prog, args, live=False, o=None):
         if os.path.isdir(d): a += ["--tmpfs", d]
     a += ["--tmpfs", HOME] if cfg["private"] else ["--bind", f"{HOMES}/{name}", HOME]     # private=1: erased on exit
     if not cfg["private"]:
-        for own, dst in share_mounts(name, cfg["share_dirs"], live): a += ["--bind", own, dst]
+        if live: state["share_lock"] = hold_shares(name)
+        for own, dst in share_mounts(name, cfg["share_dirs"], live):
+            a += ["--bind", own, dst]; state["shares"].append(own)
     for i in range(0, len(late), 3): mount(late[i], late[i + 1], late[i + 2])
     if gui and cfg["theme"]:
         for rel in THEME: mount("--ro-bind-try", f"{HOME}/{rel}")
@@ -2618,6 +2651,7 @@ def teardown(st):
             elif os.path.isfile(p) and os.path.getsize(p) == 0: os.unlink(p)
         except OSError:
             pass
+    drop_empty_shares(st.get("share_lock"), st.get("shares", []))
 
 
 def give_exec_bit(path):

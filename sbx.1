@@ -606,7 +606,9 @@ files in such a folder has them moved into the new one on first use, without ove
 or
 .I <folder>/sbx/NAME
 is a link or not a plain folder, sbx warns and leaves that folder in the private home. private=1 ignores share_dirs.
-sbx never deletes these folders, not even empty ones, and
+When the last run of NAME ends, sbx removes its folders that are empty, and
+.I <folder>/sbx
+if nothing is left in it. A folder with anything inside is never removed, and
 .B sbx clean
 removes only the private home.
 .PP

@@ -47,6 +47,7 @@ def teardown(st):
             elif os.path.isfile(p) and os.path.getsize(p) == 0: os.unlink(p)
         except OSError:
             pass
+    drop_empty_shares(st.get("share_lock"), st.get("shares", []))
 
 
 def give_exec_bit(path):
