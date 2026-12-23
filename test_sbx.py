@@ -3318,16 +3318,32 @@ class Install(unittest.TestCase):
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
         self.assertEqual(self.read(f"{home}/.config/a"), "shipped")
 
+    def test_a_fully_copied_portable_home_is_removed(self):
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "1"}))[0])
+        self.assertEqual(self.read(f"{self.home}/.sbx-homes/ship/save"), "1")
+        self.assertFalse(os.path.exists(f"{self.home}/Apps/ship/ship.appimage.home"))
+
+    def test_a_portable_home_with_differing_files_goes_to_the_trash(self):
+        home = f"{self.home}/.sbx-homes/ship"; os.makedirs(home); trashed = []
+        with open(f"{home}/save", "w") as f: f.write("mine")
+        self.S["move_to_trash"] = trashed.append
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "theirs"}))[0])
+        self.assertEqual(self.read(f"{home}/save"), "mine")
+        self.assertEqual(trashed, [f"{self.home}/Apps/ship/ship.appimage.home"])
+
     def test_a_portable_home_never_overwrites_or_follows_links(self):
         home, out = f"{self.home}/.sbx-homes/ship", f"{self.home}/outside"
         os.makedirs(home); os.makedirs(out); os.symlink(out, f"{home}/linked")
         with open(f"{home}/save", "w") as f: f.write("mine")
+        def no_trash(path): raise OSError("no Trash")
+        self.S["move_to_trash"] = no_trash
         self.assertIsNone(self.call("cmd_install", self.portable({"save": "theirs", "linked/x": "1", "new": "2"}))[0])
         self.assertEqual(self.read(f"{home}/save"), "mine")
         self.assertEqual(self.read(f"{home}/new"), "2")
         self.assertEqual(os.listdir(out), [])
-        self.assertEqual(self.read(f"{home}/ship.appimage.home/save"), "theirs")
-        self.assertEqual(self.read(f"{home}/ship.appimage.home/linked/x"), "1")
+        self.assertFalse(os.path.exists(f"{home}/ship.appimage.home"), "no second copy")
+        kept = f"{self.home}/Apps/ship/ship.appimage.home"          # no Trash, so differing files stay put
+        self.assertEqual(self.read(f"{kept}/save"), "theirs")
 
     def test_a_compressed_install_keeps_its_portable_home(self):
         self.fuse_or_skip(); self.S["image_tools"] = self.real_image_tools
@@ -3345,6 +3361,7 @@ class Install(unittest.TestCase):
         record = f"{self.home}/.config/sbx/installed/ship"
         text = self.read(record).replace("home=copied\n", "")
         with open(record, "w") as f: f.write(text)
+        os.makedirs(f"{app}/ship.appimage.home")
         with open(f"{app}/ship.appimage.home/later", "w") as f: f.write("2")
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
         self.assertEqual(self.read(f"{home}/later"), "2")
@@ -3359,7 +3376,8 @@ class Install(unittest.TestCase):
         code, out, err = self.call("cmd_install", archive)
         self.assertIsNone(code, err)
         app = f"{self.home}/Apps/ship"
-        self.assertTrue(os.path.isfile(f"{app}/.sbx-appimage/AppRun")); self.assertTrue(os.path.isdir(f"{app}/ship.appimage.home/.config"))
+        self.assertTrue(os.path.isfile(f"{app}/.sbx-appimage/AppRun")); self.assertTrue(os.path.isdir(f"{self.home}/.sbx-homes/ship/.config"))
+        self.assertFalse(os.path.exists(f"{app}/ship.appimage.home"))
 
     def test_a_broken_7z_installs_nothing(self):
         if not (shutil.which("7z") or shutil.which("7zz")): self.skipTest("needs 7-Zip")

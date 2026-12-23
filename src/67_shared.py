@@ -157,32 +157,53 @@ def portable_homes(name):
     return out
 
 
+def move_to_trash(path):
+    """Move PATH to the Trash (restorable) with `gio trash`. Raises OSError with the reason when that can't be done."""
+    gio = shutil.which("gio")
+    if not gio: raise OSError("gio is missing (the glib command-line tools: libglib2.0-bin on Debian and Ubuntu, glib2 elsewhere)")
+    top = os.stat(path).st_mode
+    if os.path.isdir(path) and not os.path.islink(path): os.chmod(path, top | 0o700)    # moving a folder to another parent needs write access to it
+    r = subprocess.run([gio, "trash", path], stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, errors="replace")
+    if r.returncode != 0:
+        if os.path.lexists(path) and not os.path.islink(path): os.chmod(path, top & 0o7777)
+        raise OSError(r.stderr.strip() or f"gio trash exited with {r.returncode}")
+
+
+def drop_copied_home(name, src, same):
+    """Remove a copied portable home. One holding files that differ from yours goes to the Trash, or stays if that fails."""
+    home = tilde(f"{HOMES}/{name}")
+    try:
+        if same:
+            shutil.rmtree(src)
+            warn(f"{name}: moved {tilde(src)} into {home}")
+        else:
+            move_to_trash(src)
+            warn(f"{name}: kept your files in {home}; {tilde(src)} had different ones and is in the Trash")
+    except OSError as e:
+        warn(f"{name}: copied {tilde(src)} into {home}, but couldn't remove it ({e.strerror or e})")
+
+
 def keep_portable_home(name):
+    """Move a bundled AppImage's portable home into NAME's private home, once per install. What is there already wins."""
     dest = f"{APPS}/{name}"
     if not installed_launcher(name) or installed_value(name, "home") or not os.path.isdir(f"{dest}/{BUNDLE}"): return
-    for src in portable_homes(name):
-        if not os.path.realpath(src).startswith(os.path.realpath(dest) + "/"):
-            warn(f"{tilde(src)} is a link out of {tilde(dest)}; not copied"); continue
-        home, fds = f"{HOMES}/{name}", []
-        try:
-            os.makedirs(home, mode=0o700, exist_ok=True)
-            fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
-            fds += [os.open(home, FOLDER_FLAGS)]
-            if not copy_missing(*fds):
-                # both versions are wanted: keep the whole folder beside what is already there
-                n = 0
-                while True:
-                    side = os.path.basename(src) + (f".{n}" if n else ""); n += 1
-                    try: os.mkdir(side, 0o700, dir_fd=fds[1])
-                    except FileExistsError: pass
-                    try: fds.append(os.open(side, FOLDER_FLAGS, dir_fd=fds[1]))
-                    except NotADirectoryError: continue
-                    if copy_missing(fds[0], fds[-1]): break
-                warn(f"{name}: some files in {tilde(src)} differ from those in {tilde(home)}; yours were not overwritten, and a full copy is in {tilde(f'{home}/{side}')}")
-        except OSError as e:
-            die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
-        finally:
-            for fd in fds: os.close(fd)
-    st = os.stat(f"{INSTALLED}/{name}")
-    with open(f"{INSTALLED}/{name}", "a") as f: f.write("home=copied\n")
-    os.utime(f"{INSTALLED}/{name}", ns=(st.st_atime_ns, st.st_mtime_ns))     # updates use this date to find what was written since
+    with open(f"{INSTALLED}/{name}", "a") as record:
+        fcntl.flock(record, fcntl.LOCK_EX)                      # two starts at once must not both copy
+        if installed_value(name, "home"): return
+        st = os.fstat(record.fileno())
+        for src in portable_homes(name):
+            if not os.path.realpath(src).startswith(os.path.realpath(dest) + "/"):
+                warn(f"{tilde(src)} is a link out of {tilde(dest)}; not copied"); continue
+            home, fds = f"{HOMES}/{name}", []
+            try:
+                os.makedirs(home, mode=0o700, exist_ok=True)
+                fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
+                fds += [os.open(home, FOLDER_FLAGS)]
+                same = copy_missing(*fds)
+            except OSError as e:
+                die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
+            finally:
+                for fd in fds: os.close(fd)
+            if not os.path.islink(src): drop_copied_home(name, src, same)
+        record.write("home=copied\n"); record.flush()
+        os.utime(record.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))     # updates use this date to find what was written since

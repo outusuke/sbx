@@ -610,18 +610,6 @@ def carry_over(name, old, new):
     return kept
 
 
-def move_to_trash(path):
-    """Move PATH to the Trash (restorable) with `gio trash`. Raises OSError with the reason when that can't be done."""
-    gio = shutil.which("gio")
-    if not gio: raise OSError("gio is missing (the glib command-line tools: libglib2.0-bin on Debian and Ubuntu, glib2 elsewhere)")
-    top = os.stat(path).st_mode
-    if os.path.isdir(path) and not os.path.islink(path): os.chmod(path, top | 0o700)    # moving a folder to another parent needs write access to it
-    r = subprocess.run([gio, "trash", path], stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, errors="replace")
-    if r.returncode != 0:
-        if os.path.lexists(path) and not os.path.islink(path): os.chmod(path, top & 0o7777)
-        raise OSError(r.stderr.strip() or f"gio trash exited with {r.returncode}")
-
-
 def cmd_uninstall(a):
     """sbx uninstall [--yes] [--trash] NAME: remove a program made by sbx install, with its link, menu entry and install record. Its folder
     is deleted, or with --trash moved to the Trash (restorable). Its private home (what it saved) and its settings file stay; sbx clean NAME

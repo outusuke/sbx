@@ -201,7 +201,8 @@ and starts in ~/Apps/NAME, which it can write to
 .RB ( folder=1 )
 when other files sit beside it. A portable home there
 .RI ( NAME .AppImage.home)
-is copied into its private home, without overwriting anything there.
+is moved into its private home. Files already there are not overwritten; if any differ, the folder goes to the Trash (it stays where
+it is when that is not possible).
 .TP
 .B sbx appimage on|off|status [\-\-yes] [\-\-force]
 Advanced and opt\-in: make every AppImage you run, by double\-click or from a terminal, start in sbx the way "Run in sbx" does (unpacked to a
