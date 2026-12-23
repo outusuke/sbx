@@ -2492,6 +2492,7 @@ class Units(unittest.TestCase):
         pkg = f"{h}/pkg"; os.makedirs(pkg)
         for n in ("org.sbx.Gui.desktop", "sbx-install.desktop"): open(f"{pkg}/{n}", "w").write("[Desktop Entry]\n")
         S["packaged_entry"] = lambda n: f"{pkg}/{n}" if os.path.exists(f"{pkg}/{n}") else None
+        S["refresh_desktop_database"] = lambda: None
         mine = f"{h}/.local/share/applications"
         self.write(".local/share/applications/org.sbx.Gui.desktop", "[Desktop Entry]\nExec=/usr/local/bin/sbx-gui\n"); self.write(".local/share/applications/sbx-install.desktop", "X-Sbx-Installer=true\n")
         with mock.patch.object(S["subprocess"], "run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
@@ -3890,6 +3891,7 @@ class Install(unittest.TestCase):
 
     def test_the_menu_entry_has_a_readable_name_nobody_else_uses(self):
         f = self.S["menu_name"]; root = f"{self.home}/named"; os.makedirs(root)
+        env = mock.patch.dict(os.environ, XDG_DATA_DIRS=f"{self.home}/share"); env.start(); self.addCleanup(env.stop)
         self.assertEqual(f("starship-barnard-alfa-linux", root), "Starship Barnard Alfa")
         self.assertEqual(f("tool-1.2.3-x86_64", root), "Tool")
         self.assertEqual(f("linux", root), "linux", "never empty")
