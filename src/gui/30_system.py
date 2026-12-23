@@ -412,10 +412,10 @@ def is_installed(name):
 
 
 def is_installed_folder(name, path):
-    """True if PATH is ~/Apps/NAME of a program made by `sbx install` (installed/NAME exists): the folder `sbx install` shares so the program finds its own files."""
+    """True if PATH is the folder `sbx install` shared for NAME so the program finds its own files: ~/Apps/NAME, or the unpacked AppImage inside it."""
     if not is_installed(name): return False
     p = HOME + path[1:] if path.startswith("~/") else path
-    return os.path.normpath(p) == f"{HOME}/Apps/{name}"
+    return os.path.normpath(p) in (f"{HOME}/Apps/{name}", f"{HOME}/Apps/{name}/.sbx-appimage")
 
 
 def writable_by_switch(name, path):

@@ -5595,6 +5595,20 @@ class Gui(unittest.TestCase):
         self.assertEqual(win.alert.call_count, 2)
         self.assertEqual(G["read_lines"]("app"), [line])
 
+    def test_an_unpacked_appimage_share_and_its_appdir_are_locked(self):
+        G = self.G; gtk = G["Gtk"]; adw = G["Adw"]; os.makedirs(G["APPS"], exist_ok=True); os.makedirs(G["INSTALLED"], exist_ok=True)
+        with open(f"{G['INSTALLED']}/app", "w") as f: f.write(f"{G['HOME']}/Apps/app/.sbx-appimage/AppRun\n")
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write(f"read_only=~/Apps/app/.sbx-appimage\nsetenv=APPDIR={G['HOME']}/Apps/app/.sbx-appimage\n")
+        btns = []
+        gtk.Button.side_effect = lambda **kw: btns.append(mock.MagicMock(kw=kw)) or btns[-1]
+        self.addCleanup(setattr, gtk.Button, "side_effect", None)
+        adw.ActionRow.reset_mock(); G["Win"].folders_group(mock.MagicMock(), "app")
+        self.assertEqual(adw.ActionRow.call_args.kwargs.get("subtitle"), G["INSTALLED_NOTE"])
+        self.assertFalse([b for b in btns if b.kw.get("icon_name") == "user-trash-symbolic"])
+        adw.ActionRow.reset_mock(); adw.EntryRow.reset_mock(); G["Win"].env_group(mock.MagicMock(), "app")
+        self.assertEqual(adw.ActionRow.call_args.kwargs.get("subtitle"), G["INSTALLED_NOTE"])
+        self.assertEqual(adw.EntryRow.call_count, 1)
+
     def test_forgetting_a_program_made_by_sbx_install_uninstalls_it_first(self):
         G = self.G; win = mock.MagicMock(); run = G["subprocess"]
         win.run_uninstall = lambda name: G["Win"].run_uninstall(win, name)
