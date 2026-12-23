@@ -5611,6 +5611,24 @@ class Gui(unittest.TestCase):
         self.assertEqual(adw.ActionRow.call_args.kwargs.get("subtitle"), G["INSTALLED_NOTE"])
         self.assertEqual(adw.EntryRow.call_count, 1)
 
+    def test_the_appimage_sbx_install_set_is_locked(self):
+        G = self.G; adw = G["Adw"]; app = f"{G['HOME']}/Apps/app"
+        for d in (G["APPS"], G["INSTALLED"], f"{app}/.sbx-appimage"): os.makedirs(d, exist_ok=True)
+        open(f"{app}/.sbx-appimage/AppRun", "w").close()
+        with open(f"{G['INSTALLED']}/app", "w") as f: f.write(f"{app}/.sbx-appimage/AppRun\n")
+        line = f"setenv=APPIMAGE={app}/app.AppImage"
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write(line + "\n")
+        adw.ActionRow.reset_mock(); adw.EntryRow.reset_mock(); win = mock.MagicMock()
+        G["Win"].env_group(win, "app")
+        self.assertEqual(adw.ActionRow.call_args.kwargs["subtitle"], G["INSTALLED_NOTE"])
+        row = adw.EntryRow.return_value; row.get_text.return_value = "APPIMAGE=/elsewhere"
+        row.connect.call_args[0][1](row)
+        win.alert.assert_called_once()
+        self.assertEqual(G["read_lines"]("app"), [line])
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write("setenv=APPIMAGE=/elsewhere\n")     # your own value stays editable
+        adw.ActionRow.reset_mock(); G["Win"].env_group(win, "app")
+        adw.ActionRow.assert_not_called()
+
     def test_forgetting_a_program_made_by_sbx_install_uninstalls_it_first(self):
         G = self.G; win = mock.MagicMock(); run = G["subprocess"]
         win.run_uninstall = lambda name: G["Win"].run_uninstall(win, name)

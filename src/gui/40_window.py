@@ -1325,14 +1325,20 @@ class Win(Adw.ApplicationWindow):
 
         def locked(key, v):
             name, _, value = v.partition("=")
-            return key == "setenv" and name == "APPDIR" and is_installed_folder(scope, value)
+            if key != "setenv": return False
+            if name == "APPDIR": return is_installed_folder(scope, value)
+            # the .AppImage file that was inside the installed folder
+            top = f"{HOME}/Apps/{scope}/"
+            return (name == "APPIMAGE" and is_installed(scope) and installed_launcher(scope) == f"{top}.sbx-appimage/AppRun"
+                    and os.path.normpath(value).startswith(top))
 
         def apply(row, old):
             """old: (list key, value) of the entry this row shows, None for the row that adds."""
             if old is not None and row.get_text().strip() == old[1]: return           # nothing changed
             # set_env_entry replaces by name, so a new row could overwrite the locked one
-            taken = row.get_text().partition("=")[0].strip() == "APPDIR" and any(locked("setenv", v) for v in raw_list(scope, "setenv"))
-            bad = "APPDIR is set by sbx install and the program needs it to start." if taken else set_env_entry(scope, row.get_text(), old)
+            typed = row.get_text().partition("=")[0].strip()
+            taken = any(v.partition("=")[0] == typed and locked("setenv", v) for v in raw_list(scope, "setenv"))
+            bad = f"{typed} is set by sbx install and the program needs it to start." if taken else set_env_entry(scope, row.get_text(), old)
             if bad:
                 self.alert("Can't use that", bad)
                 if old is not None: row.set_text(old[1])
