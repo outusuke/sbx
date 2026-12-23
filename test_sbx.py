@@ -5637,14 +5637,19 @@ class Gui(unittest.TestCase):
         btns = []
         gtk.Button.side_effect = lambda **kw: btns.append(mock.MagicMock(kw=kw)) or btns[-1]
         self.addCleanup(setattr, gtk.Button, "side_effect", None)
-        for folder, want in ((1, ["~/Apps/app", "~/Apps/app/.sbx-appimage"]), (0, ["~/Apps/app/.sbx-appimage"])):
+        for folder, want in ((1, ["~/Apps/app"]), (0, ["~/Apps/app/.sbx-appimage"])):
             with open(f"{G['APPS']}/app.conf", "w") as f: f.write(f"read_only=~/Apps/app/.sbx-appimage\nfolder={folder}\n")
             btns.clear(); adw.ActionRow.reset_mock(); G["Win"].folders_group(mock.MagicMock(), "app")
             self.assertEqual([c.kwargs["title"] for c in adw.ActionRow.call_args_list], want)
             modes = [b for b in btns if b.kw.get("label") in ("Read only", "Read and write")]
             if folder:
                 modes[0].set_label.assert_called_with("Read and write"); modes[0].set_sensitive.assert_called_with(False)
-            modes[-1].set_sensitive.assert_not_called()
+                adw.ActionRow.return_value.set_subtitle.assert_called_with("Your files. The program itself stays read only.")
+            else:
+                modes[0].set_sensitive.assert_not_called()
+        with open(f"{G['APPS']}/app.conf", "w") as f: f.write("whitelist=~/Apps/app/.sbx-appimage\nfolder=1\n")
+        adw.ActionRow.reset_mock(); G["Win"].folders_group(mock.MagicMock(), "app")
+        self.assertIn("~/Apps/app/.sbx-appimage", [c.kwargs["title"] for c in adw.ActionRow.call_args_list])
         self.assertFalse(G["writable_by_switch"]("app", "~/Apps/app/.sbx-appimage"))
 
     def test_forgetting_a_program_made_by_sbx_install_uninstalls_it_first(self):

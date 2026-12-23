@@ -1261,7 +1261,12 @@ class Win(Adw.ApplicationWindow):
             items = list(shared_items(scope))
             top = f"~/Apps/{scope}"
             # writable through the switch even when no settings line lists it
-            if writable_by_switch(scope, top) and not any(os.path.normpath(v) in (top, HOME + top[1:]) for _, v in items):
+            switched = writable_by_switch(scope, top)
+            unpacked = switched and installed_launcher(scope) == f"{HOME}{top[1:]}/.sbx-appimage/AppRun"
+            if unpacked:                 # one row for the program; a bundle made writable by hand still shows
+                items = [(k, v) for k, v in items
+                         if not (k == "read_only" and is_installed_folder(scope, v) and os.path.basename(os.path.normpath(v)) == ".sbx-appimage")]
+            if switched and not any(os.path.normpath(v) in (top, HOME + top[1:]) for _, v in items):
                 items.insert(0, ("read_only", top))
             for key, v in items:
                 mine = is_installed_folder(scope, v)
@@ -1285,7 +1290,7 @@ class Win(Adw.ApplicationWindow):
                 mode.connect("clicked", flip)
                 if ro and writable_by_switch(scope, v):
                     mode.set_label("Read and write"); mode.set_sensitive(False)
-                    r.set_subtitle("Writable while “Start in the program's own folder” is on.")
+                    r.set_subtitle("Your files. The program itself stays read only." if unpacked else "Writable while “Start in the program's own folder” is on.")
                 r.add_suffix(mode)
                 if mine:
                     r.add_suffix(Gtk.Image(icon_name="changes-prevent-symbolic", tooltip_text="Required, can’t be removed"))
