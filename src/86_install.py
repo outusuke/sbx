@@ -452,7 +452,7 @@ def cmd_install(a):
         if not appimage and appimage_kind(f"{root}/{rel}") == "2":
             if re.search(r"[\x00-\x1f\x7f]", rel): die("the AppImage's file name has control characters; rename it")     # it goes into the settings file
             if os.path.lexists(f"{root}/{BUNDLE}"): die(f"the folder already holds {BUNDLE}; remove it first")
-            companions = len(os.listdir(root)) > 1
+            companions = len(set(os.listdir(root)) - {f"{rel}.home"}) > 1     # the home is moved out, so it needs no write access
             wanted = ask_packed or (replace and bool(installed_image(name))) or (not replace and compressed_by_default())
             packed = wanted and not unpacked and not image_tools()
             look = tempfile.mkdtemp(prefix=".appimage.", dir=APPS)
@@ -556,6 +556,8 @@ def cmd_install(a):
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         if packed: fuse_unmount(shared)
         keep_portable_home(name)
+        beside = f"{src}.home"
+        if appimage and os.path.isdir(beside) and not os.path.islink(beside): adopt_portable_home(name, beside)
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
         if compressed:
             fuse_unmount(dest)

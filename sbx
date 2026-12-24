@@ -2035,6 +2035,20 @@ def drop_copied_home(name, src, same):
         warn(f"{name}: copied {tilde(src)} into {home}, but couldn't remove it ({e.strerror or e})")
 
 
+def adopt_portable_home(name, src):
+    home, fds = f"{HOMES}/{name}", []
+    try:
+        os.makedirs(home, mode=0o700, exist_ok=True)
+        fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
+        fds += [os.open(home, FOLDER_FLAGS)]
+        same = copy_missing(*fds)
+    except OSError as e:
+        die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
+    finally:
+        for fd in fds: os.close(fd)
+    if not os.path.islink(src): drop_copied_home(name, src, same)
+
+
 def keep_portable_home(name):
     """Move a bundled AppImage's portable home into NAME's private home, once per install. What is there already wins."""
     dest = f"{APPS}/{name}"
@@ -2046,17 +2060,7 @@ def keep_portable_home(name):
         for src in portable_homes(name):
             if not os.path.realpath(src).startswith(os.path.realpath(dest) + "/"):
                 warn(f"{tilde(src)} is a link out of {tilde(dest)}; not copied"); continue
-            home, fds = f"{HOMES}/{name}", []
-            try:
-                os.makedirs(home, mode=0o700, exist_ok=True)
-                fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
-                fds += [os.open(home, FOLDER_FLAGS)]
-                same = copy_missing(*fds)
-            except OSError as e:
-                die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
-            finally:
-                for fd in fds: os.close(fd)
-            if not os.path.islink(src): drop_copied_home(name, src, same)
+            adopt_portable_home(name, src)
         record.write("home=copied\n"); record.flush()
         os.utime(record.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))     # updates use this date to find what was written since
 
@@ -4614,7 +4618,7 @@ def cmd_install(a):
         if not appimage and appimage_kind(f"{root}/{rel}") == "2":
             if re.search(r"[\x00-\x1f\x7f]", rel): die("the AppImage's file name has control characters; rename it")     # it goes into the settings file
             if os.path.lexists(f"{root}/{BUNDLE}"): die(f"the folder already holds {BUNDLE}; remove it first")
-            companions = len(os.listdir(root)) > 1
+            companions = len(set(os.listdir(root)) - {f"{rel}.home"}) > 1     # the home is moved out, so it needs no write access
             wanted = ask_packed or (replace and bool(installed_image(name))) or (not replace and compressed_by_default())
             packed = wanted and not unpacked and not image_tools()
             look = tempfile.mkdtemp(prefix=".appimage.", dir=APPS)
@@ -4718,6 +4722,8 @@ def cmd_install(a):
         print(f"app menu: wrote {tilde(user_launchers())}/{name}.desktop (it starts the program through sbx)" + (f", icon {tilde(icon)}" if icon else ", no icon found in its folder: add Icon=... to that file"))
         if packed: fuse_unmount(shared)
         keep_portable_home(name)
+        beside = f"{src}.home"
+        if appimage and os.path.isdir(beside) and not os.path.islink(beside): adopt_portable_home(name, beside)
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
         if compressed:
             fuse_unmount(dest)

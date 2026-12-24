@@ -183,6 +183,20 @@ def drop_copied_home(name, src, same):
         warn(f"{name}: copied {tilde(src)} into {home}, but couldn't remove it ({e.strerror or e})")
 
 
+def adopt_portable_home(name, src):
+    home, fds = f"{HOMES}/{name}", []
+    try:
+        os.makedirs(home, mode=0o700, exist_ok=True)
+        fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
+        fds += [os.open(home, FOLDER_FLAGS)]
+        same = copy_missing(*fds)
+    except OSError as e:
+        die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
+    finally:
+        for fd in fds: os.close(fd)
+    if not os.path.islink(src): drop_copied_home(name, src, same)
+
+
 def keep_portable_home(name):
     """Move a bundled AppImage's portable home into NAME's private home, once per install. What is there already wins."""
     dest = f"{APPS}/{name}"
@@ -194,16 +208,6 @@ def keep_portable_home(name):
         for src in portable_homes(name):
             if not os.path.realpath(src).startswith(os.path.realpath(dest) + "/"):
                 warn(f"{tilde(src)} is a link out of {tilde(dest)}; not copied"); continue
-            home, fds = f"{HOMES}/{name}", []
-            try:
-                os.makedirs(home, mode=0o700, exist_ok=True)
-                fds += [os.open(os.path.realpath(src), FOLDER_FLAGS)]
-                fds += [os.open(home, FOLDER_FLAGS)]
-                same = copy_missing(*fds)
-            except OSError as e:
-                die(f"couldn't copy {tilde(src)} into {tilde(home)} ({e.strerror or e}); nothing was removed")
-            finally:
-                for fd in fds: os.close(fd)
-            if not os.path.islink(src): drop_copied_home(name, src, same)
+            adopt_portable_home(name, src)
         record.write("home=copied\n"); record.flush()
         os.utime(record.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))     # updates use this date to find what was written since

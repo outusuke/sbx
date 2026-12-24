@@ -3297,8 +3297,8 @@ class Install(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(f"{h}/Apps") if n.startswith(".")], [])
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0]); self.assertFalse(os.path.exists(app))
 
-    def portable(self, files):
-        archive = self.bundle()
+    def portable(self, files, beside=("config.yml",)):
+        archive = self.bundle(beside)
         top = f"{self.dl}/ship/ship.appimage.home"
         for rel, text in files.items():
             os.makedirs(os.path.dirname(f"{top}/{rel}"), exist_ok=True)
@@ -3318,6 +3318,19 @@ class Install(unittest.TestCase):
         self.assertEqual([cmd[i + 2] for i, x in enumerate(cmd[:-2]) if x == "--setenv" and cmd[i + 1] == "HOME"], [self.home])
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "ship")[0])
         self.assertEqual(self.read(f"{home}/.config/a"), "shipped")
+
+    def test_a_portable_home_beside_a_bare_appimage_is_moved(self):
+        src = f"{self.dl}/ship.appimage"; shutil.move(self.appimage(), src)
+        os.makedirs(f"{src}.home")
+        with open(f"{src}.home/save", "w") as f: f.write("1")
+        code, out, err = self.call("cmd_install", src)
+        self.assertIsNone(code, err)
+        self.assertEqual(self.read(f"{self.home}/.sbx-homes/ship/save"), "1")
+        self.assertFalse(os.path.exists(f"{src}.home"))
+
+    def test_a_portable_home_alone_does_not_make_the_folder_writable(self):
+        self.assertIsNone(self.call("cmd_install", self.portable({"save": "1"}, ()))[0])
+        self.assertNotIn("folder=1", self.read(f"{self.home}/.config/sbx/apps/ship.conf"))
 
     def test_a_fully_copied_portable_home_is_removed(self):
         self.assertIsNone(self.call("cmd_install", self.portable({"save": "1"}))[0])
