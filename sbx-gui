@@ -3156,7 +3156,8 @@ window.sbx-ask button { min-height: 32px; padding: 6px 12px; border-radius: 12px
 
 class AskWin(Adw.ApplicationWindow):
     def __init__(self, app, heading, text, ok, appimage=None):
-        super().__init__(application=app, title=heading, resizable=False, default_width=300, css_classes=["sbx-ask"])
+        super().__init__(application=app, title=heading, resizable=False, default_width=300)
+        self.add_css_class("sbx-ask")     # css_classes= would drop "background", which sets the text colour
         self.app = app
         def label(value, **kw):     # paths have no spaces, so allow breaking inside a word
             return Gtk.Label(label=value, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, justify=Gtk.Justification.CENTER, max_width_chars=28, **kw)
