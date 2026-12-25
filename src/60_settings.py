@@ -41,6 +41,7 @@ def parse_conf(path):
             elif k == "setenv" and ("=" not in v or not env_name_ok(v.partition("=")[0])): warn(f"{at}: setenv needs NAME=value, ignored")
             elif k == "allow_syscall" and not syscall_ok(v): warn(f"{at}: can't allow '{v}': not one of {', '.join(sorted(EXTRA_SYSCALLS))}, io_uring")
             elif not v: warn(f"{at}: {k} has no value, ignored")
+            elif k == "skip" and (v.partition(":")[0] not in LISTS or not v.partition(":")[2]): warn(f"{at}: skip needs LIST:value, ignored")
             elif k in ("talk", "own") and not talk_ok(v): warn(f"{at}: '{v}' is not a usable D-Bus name (a wildcard needs three parts first, like org.example.App.*), ignored")
             else: ls[k].append(v)
         elif k in SCALARS:
@@ -56,6 +57,18 @@ def parse_conf(path):
     return sc, ls, lim
 
 
+def entry_id(key, value):
+    return value.partition("=")[0] if key == "setenv" else value
+
+
+def drop_shared(cfg, own):
+    # a program's own variable replaces the shared one, whether it sets it or passes it through
+    names = {entry_id(k, v) for k in ("env", "setenv") for v in own[k]}
+    for k in LISTS:
+        cfg[k] = [v for v in cfg[k] if f"{k}:{entry_id(k, v)}" not in own["skip"]
+                  and not (k in ("env", "setenv") and entry_id(k, v) in names)]
+
+
 def load_conf(name, ignore=False):
     """Built-in defaults < default.conf < apps/NAME.conf. Lists add up. Returns (settings, where each value came from)."""
     cfg = {**SCALARS, **{k: "" for k in LIMITS}, **{k: [] for k in LISTS}}
@@ -65,6 +78,7 @@ def load_conf(name, ignore=False):
     for label, path in (("default.conf", f"{CONF}/default.conf"), (f"apps/{name}.conf", f"{CONF}/apps/{name}.conf")):
         sc, ls, lim = parse_conf(path)
         for k, v in {**sc, **lim}.items(): cfg[k], src[k] = v, label
+        if label != "default.conf": drop_shared(cfg, ls)
         for k in LISTS:
             for v in ls[k]:
                 if v not in cfg[k]: cfg[k].append(v); src[(k, v)] = label

@@ -616,7 +616,8 @@ removes only the private home.
 args is a line of command\-line arguments, split like a shell would (quotes work), that sbx puts after the program name and before
 any arguments given at start. For example args=\-\-profile work. An unclosed quote is reported and the line ignored.
 .PP
-Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own. Limits: memory, tasks, linger,
+Lists that add up across the two files: whitelist, read_only, env, setenv, allow_syscall, talk, own, skip. In a program's file, skip=LIST:VALUE (skip=setenv:NAME for a variable)
+turns off one entry of the default file, and a variable the program names itself replaces the shared one. Limits: memory, tasks, linger,
 cpu, io, limits (and gtk_portal, which takes auto, 1 or 0, share_dirs and args); an empty value in a program's file cancels the default's. Command\-line flags beat the files.
 .PP
 .B sbx show

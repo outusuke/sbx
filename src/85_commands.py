@@ -253,7 +253,7 @@ def widening(text):
     for line in text.splitlines():
         k, _, v = (x.strip() for x in re.sub(r"(^|\s)#.*$", "", line).strip().partition("="))
         if k in SCALARS and not SCALARS[k] and k not in TIGHTENING and parse_bool(v): out.append(f"{k}=1")
-        elif k in LISTS and v: out.append(f"{k}={v}")
+        elif k in LISTS and v and (k != "skip" or v.startswith("read_only:")): out.append(f"{k}={v}")      # other skips only take away
     return out
 
 

@@ -2457,6 +2457,14 @@ class Units(unittest.TestCase):
         with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}):
             self.assertEqual(f(d), "StartupWMClass=retroarch\n")
 
+    def test_a_program_can_skip_or_replace_shared_list_entries(self):
+        cfg = {k: [] for k in self.S["LISTS"]}
+        cfg["setenv"], cfg["talk"] = ["A=1", "B=1", "C=1"], ["org.a.B"]
+        own = {k: [] for k in self.S["LISTS"]}
+        own["skip"], own["env"] = ["setenv:A", "talk:org.a.B"], ["B"]
+        self.S["drop_shared"](cfg, own)
+        self.assertEqual((cfg["setenv"], cfg["talk"]), (["C=1"], []))
+
     def test_the_menu_wm_class_comes_from_the_programs_own_entry(self):
         f, d = self.S["menu_wm_class"], f"{self.home}/Apps/game"
         os.makedirs(f"{d}/usr/share/applications")
@@ -3071,7 +3079,7 @@ class Units(unittest.TestCase):
     def test_schema_lists_every_setting(self):
         sch = self.S["schema"]()
         self.assertEqual(sch["switches"], self.S["SCALARS"])
-        self.assertEqual(set(sch["lists"]), {"whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own"})
+        self.assertEqual(set(sch["lists"]), {"whitelist", "read_only", "env", "setenv", "allow_syscall", "talk", "own", "skip"})
         self.assertIn(".ssh", sch["sensitive"])
 
 

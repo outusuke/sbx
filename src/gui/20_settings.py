@@ -463,9 +463,28 @@ def effective_switches(scope):
     return v
 
 
+def skip_token(key, v):
+    return f"{key}:{v.partition('=')[0] if key == 'setenv' else v}"
+
+
+def shared_entries(scope, keys):
+    """[(key, value, on, replaced)]: the list entries of the defaults, as the program SCOPE gets them."""
+    if scope is None: return []
+    off = set(raw_list(scope, "skip"))
+    names = {v.partition("=")[0] for k in ("env", "setenv") for v in raw_list(scope, k)}
+    return [(k, v, skip_token(k, v) not in off, k in ("env", "setenv") and v.partition("=")[0] in names)
+            for k in keys for v in raw_list(None, k)]
+
+
+def set_shared(scope, key, v, on):
+    if on: remove_item(scope, "skip", skip_token(key, v))
+    else: add_item(scope, "skip", skip_token(key, v))
+
+
 def effective_lists(scope):
     """The list values a program runs with: default.conf and the program's own file add up."""
-    return {k: raw_list(None, k) + (raw_list(scope, k) if scope is not None else []) for k in HINT_LISTS}
+    if scope is None: return {k: raw_list(None, k) for k in HINT_LISTS}
+    return {k: [v for _, v, on, replaced in shared_entries(scope, (k,)) if on and not replaced] + raw_list(scope, k) for k in HINT_LISTS}
 
 
 def last_start(lines):

@@ -545,8 +545,7 @@ class Win(Adw.ApplicationWindow):
         page.add(self.limits_group(scope, refresh_tech))
         page.add(self.share_group(scope, refresh_tech))
         for grp in self.folders_group(scope, refresh_tech, page_rows): page.add(grp)
-        page.add(self.env_group(scope, refresh_tech))
-        page.add(self.talk_group(scope, refresh_tech))
+        for grp in self.env_group(scope, refresh_tech) + self.talk_group(scope, refresh_tech): page.add(grp)
         if scope is not None: page.add(self.storage_group(scope))
         page.add(tech)
         dg = Adw.PreferencesGroup()
@@ -1233,30 +1232,47 @@ class Win(Adw.ApplicationWindow):
         show()
         return g
 
+    def inherited_group(self, scope, keys, on_change=None):
+        """(group, refill): the entries shared with all programs, each with a switch for this program only."""
+        g = Adw.PreferencesGroup(title="Shared with all programs",
+                                 description=f"Switches apply to this program only. Tap a row to edit it in “{DEFAULTS_TITLE}”.")
+        rows = []
+        LABELS = {"whitelist": "Read and write", "read_only": "Read only", "setenv": "Variable",
+                  "env": "Passed through", "talk": "Can talk to it", "own": "Can own it and talk to it"}
+
+        def refill():
+            for r in rows: g.remove(r)
+            rows.clear()
+            for key, v, on, replaced in shared_entries(scope, keys):
+                note = "Replaced for this program" if replaced else LABELS[key] if on else "Off for this program"
+                r = Adw.ActionRow(title=v, subtitle=note, activatable=True, use_markup=False)
+                sw = Gtk.Switch(active=on and not replaced, sensitive=not replaced, valign=Gtk.Align.CENTER)
+
+                def flip(sw, _p, key=key, v=v, r=r):
+                    set_shared(scope, key, v, sw.get_active())
+                    r.set_subtitle(LABELS[key] if sw.get_active() else "Off for this program")
+                    if on_change: on_change()
+
+                sw.connect("notify::active", flip)
+                r.add_suffix(sw)
+                r.connect("activated", lambda *_: self.open_defaults())
+                g.add(r); rows.append(r)
+            g.set_visible(bool(rows))
+        refill()
+        return g, refill
+
     def folders_group(self, scope, on_change=None, page_rows=None):
         """One list of shared folders and files, in the order of the settings file. Each row has a button that says Read only or Read and write and flips it, and a button to stop sharing it."""
         g = Adw.PreferencesGroup(title="Shared folders and files",
                                  description="Everything not listed here is read-only or hidden from the program.")
-        inherited = Adw.PreferencesGroup(title="Shared with all programs",
-                                         description=f"Set in “{DEFAULTS_TITLE}”. Tap one to change it there.")
-        inherited.set_visible(False)
-        inh_rows = []
+        inherited, refill_inherited = Win.inherited_group(self, scope, ("whitelist", "read_only"), on_change)
         rows = []
         MODES = (("whitelist", "Read and write"), ("read_only", "Read only"))
 
         def refill():
             for r in rows: g.remove(r)
             rows.clear()
-            for r in inh_rows: inherited.remove(r)
-            inh_rows.clear()
-            if scope is not None:
-                for key, label in MODES:
-                    for v in parse(None)[1][key]:
-                        r = Adw.ActionRow(title=v, subtitle=label, activatable=True, use_markup=False)
-                        r.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
-                        r.connect("activated", lambda *_: self.open_defaults())
-                        inherited.add(r); inh_rows.append(r)
-                inherited.set_visible(bool(inh_rows))
+            refill_inherited()
             size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)                  # the two labels are not equally wide; the buttons are
             items = list(shared_items(scope))
             top = f"~/Apps/{scope}"
@@ -1332,6 +1348,7 @@ class Win(Adw.ApplicationWindow):
                                  description="sbx starts the program with a clean environment. NAME=value sets a variable for it, "
                                              "for example SDL_VIDEODRIVER=x11. A bare NAME passes your own value through.")
         rows = []
+        inherited, refill_inherited = Win.inherited_group(self, scope, ("setenv", "env"), on_change)
 
         def locked(key, v):
             name, _, value = v.partition("=")
@@ -1359,6 +1376,7 @@ class Win(Adw.ApplicationWindow):
         def refill():
             for r in rows: g.remove(r)
             rows.clear()
+            refill_inherited()
             new = Adw.EntryRow(title="New variable (NAME=value)", show_apply_button=True)
             new.connect("apply", lambda r: apply(r, None))
             g.add(new); rows.append(new)
@@ -1377,7 +1395,7 @@ class Win(Adw.ApplicationWindow):
                     rm.connect("clicked", lambda _b, key=key, v=v: (remove_item(scope, key, v), GLib.idle_add(refill), on_change and on_change()))
                     r.add_suffix(rm); g.add(r); rows.append(r)
         refill()
-        return g
+        return [g, inherited]
 
     def suggest_group(self, scope):
         hints = program_suggestions(scope)
@@ -1446,6 +1464,7 @@ class Win(Adw.ApplicationWindow):
         g = Adw.PreferencesGroup(title="D-Bus services",
                                  description="Extra session-bus names the program may talk to or own (advanced). A name gives it full access to that service.")
         rows = []
+        inherited = Win.inherited_group(self, scope, ("talk", "own"), on_change)[0]
 
         def add(row, key):
             v = row.get_text().strip()
@@ -1469,7 +1488,7 @@ class Win(Adw.ApplicationWindow):
                     rm.connect("clicked", lambda _b, key=key, v=v: (remove_item(scope, key, v), GLib.idle_add(refill), on_change and on_change()))
                     r.add_suffix(rm); g.add(r); rows.append(r)
         refill()
-        return g
+        return [g, inherited]
 
     # -- actions --
     def run_program(self, name, argv=None):
