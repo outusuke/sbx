@@ -1267,7 +1267,6 @@ class Win(Adw.ApplicationWindow):
                                  description="Everything not listed here is read-only or hidden from the program.")
         inherited, refill_inherited = Win.inherited_group(self, scope, ("whitelist", "read_only"), on_change)
         rows = []
-        MODES = (("whitelist", "Read and write"), ("read_only", "Read only"))
 
         def refill():
             for r in rows: g.remove(r)
