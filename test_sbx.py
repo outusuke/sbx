@@ -2448,6 +2448,15 @@ class Units(unittest.TestCase):
         with open(f"{d}/game.desktop", "w") as h: h.write("[Desktop Entry]\nCategories=Game\n")
         self.assertEqual(f(d), "Categories=Game;\n")
 
+    def test_a_reverse_dns_entry_name_is_the_wm_class_on_wayland(self):
+        f, d = self.S["menu_wm_class"], f"{self.home}/Apps/ra"
+        os.makedirs(d)
+        with open(f"{d}/com.libretro.RetroArch.desktop", "w") as h: h.write("[Desktop Entry]\nStartupWMClass=retroarch\n")
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}):
+            self.assertEqual(f(d), "StartupWMClass=com.libretro.RetroArch\n")
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}):
+            self.assertEqual(f(d), "StartupWMClass=retroarch\n")
+
     def test_the_menu_wm_class_comes_from_the_programs_own_entry(self):
         f, d = self.S["menu_wm_class"], f"{self.home}/Apps/game"
         os.makedirs(f"{d}/usr/share/applications")

@@ -739,6 +739,9 @@ def menu_wm_class(folder):
     for f in sorted(glob.glob(f"{glob.escape(folder)}/*.desktop")) + sorted(glob.glob(f"{glob.escape(folder)}/usr/share/applications/*.desktop")):
         if not os.path.realpath(f).startswith(root + "/") or not os.path.isfile(f): continue
         with open(f, errors="replace") as h: m = re.search(r"^StartupWMClass=([^\r\n]+)$", h.read(65536), re.M)
+        # Wayland windows report the reverse-DNS id, while the shipped StartupWMClass is often the X11 name
+        stem = os.path.basename(f)[:-8]
+        if os.environ.get("WAYLAND_DISPLAY") and re.fullmatch(r"[A-Za-z][\w-]*(\.[A-Za-z_][\w-]*){2,}", stem): return f"StartupWMClass={stem}\n"
         if m: return f"StartupWMClass={m[1]}\n"
     return ""
 
