@@ -694,6 +694,8 @@ def image_kind(p):
     if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
         w, h = struct.unpack(">II", head[16:24])
         return ("png", max(w, h)) if 16 <= max(w, h) <= 8192 else None
+    # copied into the theme too, since a path into a compressed image is dead while nothing runs
+    if head.startswith(b"/* XPM */"): return ("xpm", 48)
     return ("svg", None) if b"<svg" in head.lower() else None
 
 
@@ -743,6 +745,10 @@ def menu_wm_class(folder):
         stem = os.path.basename(f)[:-8]
         if os.environ.get("WAYLAND_DISPLAY") and re.fullmatch(r"[A-Za-z][\w-]*(\.[A-Za-z_][\w-]*){2,}", stem): return f"StartupWMClass={stem}\n"
         if m: return f"StartupWMClass={m[1]}\n"
+    # best guess: windows are usually named after the program's own desktop file
+    for f in sorted(glob.glob(f"{glob.escape(folder)}/*.desktop")):
+        stem = os.path.basename(f)[:-8]
+        if os.path.realpath(f).startswith(root + "/") and os.path.isfile(f) and re.fullmatch(r"[\w.+-]+", stem): return f"StartupWMClass={stem}\n"
     return ""
 
 

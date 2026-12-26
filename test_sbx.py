@@ -2465,6 +2465,16 @@ class Units(unittest.TestCase):
         self.S["drop_shared"](cfg, own)
         self.assertEqual((cfg["setenv"], cfg["talk"]), (["C=1"], []))
 
+    def test_the_menu_wm_class_falls_back_to_the_desktop_file_name(self):
+        d = f"{self.home}/Apps/cur"; os.makedirs(d)
+        with open(f"{d}/cursor.desktop", "w") as h: h.write("[Desktop Entry]\nName=Cur\n")
+        self.assertEqual(self.S["menu_wm_class"](d), "StartupWMClass=cursor\n")
+
+    def test_an_xpm_icon_is_recognised_so_it_can_be_copied_out_of_the_image(self):
+        p = f"{self.home}/x.xpm"
+        with open(p, "w") as f: f.write("/* XPM */\nstatic char *x[] = {};\n")
+        self.assertEqual(self.S["image_kind"](p), ("xpm", 48))
+
     def test_the_menu_wm_class_comes_from_the_programs_own_entry(self):
         f, d = self.S["menu_wm_class"], f"{self.home}/Apps/game"
         os.makedirs(f"{d}/usr/share/applications")
