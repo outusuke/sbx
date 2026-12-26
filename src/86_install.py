@@ -322,13 +322,17 @@ def trash_image(name):
     return f"AppImage moved to the Trash: {os.path.basename(target)}"
 
 
-def ensure_setenv(conf, key, value):
-    """Add setenv=KEY=VALUE to the settings file CONF unless it sets KEY already. True if it added the line."""
+def ensure_setenv(conf, key, value, stale=()):
+    """Add setenv=KEY=VALUE to the settings file CONF unless it sets KEY already; a STALE value is replaced. True if it wrote."""
     try:
         with open(conf) as f: text = f.read()
     except OSError:
         return False
-    if re.search(rf"^setenv\s*=\s*{key}=", text, re.M): return False
+    old = re.search(rf"^setenv\s*=\s*{key}=(.*)$", text, re.M)
+    if old:
+        if old[1] not in stale or old[1] == value: return False
+        with open(conf, "w") as f: f.write(text[:old.start(1)] + value + text[old.end(1):])
+        return True
     with open(conf, "a") as f: f.write(("" if not text or text.endswith("\n") else "\n") + f"setenv={key}={value}\n")
     return True
 
@@ -481,7 +485,8 @@ def cmd_install(a):
         if compressed:
             fuse_unmount(tmp)
             os.rename(new, f"{APPS}/.images/{name}.AppImage"); placed = True
-            os.makedirs(dest); mount_squashfs(f"{APPS}/.images/{name}.AppImage", dest, off)
+            os.makedirs(f"{dest}/{BUNDLE}"); mount_squashfs(f"{APPS}/.images/{name}.AppImage", f"{dest}/{BUNDLE}", off)
+            rel = f"{BUNDLE}/{rel}"
         elif os.path.isdir(src): shutil.move(root, dest)
         else: os.rename(root, dest)
     except BaseException:
@@ -501,9 +506,8 @@ def cmd_install(a):
     made_conf = not os.path.exists(conf)
     try:
         print(f"program is in {tilde(dest)}" + (f" (moved from {tilde(src)})" if from_dir else ""))
-        shared = dest
+        shared = f"{dest}/{BUNDLE}" if compressed or inner else dest
         if inner:
-            shared = f"{dest}/{BUNDLE}"
             if packed:
                 os.makedirs(f"{APPS}/.images", exist_ok=True)
                 mode = os.stat(f"{dest}/{inner}").st_mode
@@ -542,7 +546,7 @@ def cmd_install(a):
             with open(conf) as f: old = f.read()
             with open(conf, "a") as f: f.write(("" if not old or old.endswith("\n") else "\n") + f"read_only={tilde(shared)}\n")
             print(f"added read_only={tilde(shared)} to {tilde(conf)} (your other settings there are unchanged), so the program finds its files")
-        if (appimage or inner) and ensure_setenv(conf, "APPDIR", shared): print(f"added setenv=APPDIR={shared} to {tilde(conf)} (AppImages look for it)")
+        if (appimage or inner) and ensure_setenv(conf, "APPDIR", shared, stale=(dest, f"{dest}/{BUNDLE}")): print(f"set setenv=APPDIR={shared} in {tilde(conf)} (AppImages look for it)")
         if inner:
             ensure_setenv(conf, "APPIMAGE", f"{dest}/{inner}")
             if not packed: os.chmod(f"{dest}/{inner}", os.stat(f"{dest}/{inner}").st_mode & ~0o111)
@@ -560,7 +564,7 @@ def cmd_install(a):
         if appimage and os.path.isdir(beside) and not os.path.islink(beside): adopt_portable_home(name, beside)
         print("Start it from the app menu" + (f" or with: {name}" if want_link else f". For a terminal command too: sbx link {name}") + f"\nUndo with: sbx uninstall {name}")
         if compressed:
-            fuse_unmount(dest)
+            fuse_unmount(shared)
             # last step, so a failed install never touches the download
             if can_move(src) and filecmp.cmp(src, f"{APPS}/.images/{name}.AppImage", shallow=False):
                 try: os.unlink(src); print(f"moved {tilde(src)} into sbx; uninstalling puts it in the Trash")
@@ -643,10 +647,14 @@ def cmd_uninstall(a):
         os.rename(image, back)
         drop_image(name)
     elif image:
-        if is_mounted(dest): fuse_unmount(dest)
+        mnt = image_mount(name)
+        if is_mounted(mnt): fuse_unmount(mnt)
         note = trash_image(name)
         drop_image(name)
         if note: print(note)
+        if inside and mnt != dest:
+            try: os.rmdir(mnt)
+            except OSError: pass
         if os.path.isdir(dest) and not os.listdir(dest): os.rmdir(dest); inside = False     # only the empty mount point
     if inside and trash:
         try: move_to_trash(dest)

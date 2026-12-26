@@ -154,7 +154,7 @@ APPS = f"{HOME}/Apps"                # where `sbx install` puts programs: one fo
 INSTALLED = f"{CONF}/installed"      # one file per installed program (installed/NAME): the full path of its launcher, on the first line
 
 
-# an AppImage that shipped inside an archive is unpacked here, next to the files that came with it
+# hidden name: file managers list a mount in your home as a removable drive unless its path has a dot folder
 BUNDLE = ".sbx-appimage"
 
 
@@ -189,7 +189,9 @@ def installed_image(name):
 
 
 def image_mount(name):
-    return f"{APPS}/{name}/{BUNDLE}" if installed_value(name, "bundle") else f"{APPS}/{name}"
+    dest = f"{APPS}/{name}"
+    # older compressed installs mounted on the program folder itself
+    return f"{dest}/{BUNDLE}" if (installed_launcher(name) or "").startswith(f"{dest}/{BUNDLE}/") else dest
 
 
 def installed_launcher(name):

@@ -3440,11 +3440,11 @@ class Install(unittest.TestCase):
         self.fuse_or_skip(); self.S["image_tools"] = self.real_image_tools
         app, menu = f"{self.home}/Apps/foo", f"{self.home}/.local/share/applications/foo.desktop"
         png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (64).to_bytes(4, "big") * 2
-        self.addCleanup(lambda: self.S["is_mounted"](app) and self.S["fuse_unmount"](app))
+        self.addCleanup(lambda: self.S["is_mounted"](f"{app}/.sbx-appimage") and self.S["fuse_unmount"](f"{app}/.sbx-appimage"))
         self.assertIsNone(self.call("cmd_install", self.appimage(files={"AppRun": b"x", "foo.png": png}), "--compressed")[0])
         os.unlink(menu)
         self.assertIsNone(self.call("cmd_desktop", "foo")[0])
-        self.assertIn("Icon=sbx-foo\n", self.read(menu)); self.assertFalse(self.S["is_mounted"](app))
+        self.assertIn("Icon=sbx-foo\n", self.read(menu)); self.assertFalse(self.S["is_mounted"](f"{app}/.sbx-appimage"))
 
     def test_a_bundled_appimage_alone_gets_no_write_access(self):
         self.assertIsNone(self.call("cmd_install", self.bundle(files=()), "ship")[0])
@@ -3517,30 +3517,44 @@ class Install(unittest.TestCase):
         if self.real_image_tools(): self.skipTest("needs squashfuse, fusermount3 and /dev/fuse")
 
     def test_a_compressed_install_keeps_the_image_and_mounts_it_while_something_uses_it(self):
-        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"
-        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"; mnt = f"{app}/.sbx-appimage"
+        self.addCleanup(lambda: S["is_mounted"](mnt) and S["fuse_unmount"](mnt))
         code, out, err = self.call("cmd_install", ai, "--compressed"); self.assertIsNone(code, err)
-        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertEqual(os.listdir(app), [], "not mounted when nothing runs")
+        self.assertTrue(os.path.isfile(f"{h}/Apps/.images/foo.AppImage")); self.assertEqual(os.listdir(mnt), [], "not mounted when nothing runs")
         with open(f"{h}/.config/sbx/installed/foo") as f: self.assertEqual(f.read().splitlines()[2], f"image={h}/Apps/.images/foo.AppImage")
-        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo\nsetenv=APPDIR={app}\n")
-        self.assertEqual(S["installed_launcher"]("foo"), f"{app}/AppRun", "an unmounted compressed install still counts as installed")
+        with open(f"{h}/.config/sbx/apps/foo.conf") as f: self.assertEqual(f.read(), f"read_only=~/Apps/foo/.sbx-appimage\nsetenv=APPDIR={mnt}\n")
+        self.assertEqual(S["installed_launcher"]("foo"), f"{mnt}/AppRun", "an unmounted compressed install still counts as installed")
         one = S["mount_image"]("foo"); two = S["mount_image"]("foo")
-        self.assertTrue(os.access(f"{app}/AppRun", os.X_OK)); self.assertTrue(S["is_mounted"](app))
-        S["release_image"]("foo", one); self.assertTrue(S["is_mounted"](app), "the second user still has it")
-        S["release_image"]("foo", two); self.assertFalse(S["is_mounted"](app)); self.assertEqual(os.listdir(app), [])
+        self.assertTrue(os.access(f"{mnt}/AppRun", os.X_OK)); self.assertTrue(S["is_mounted"](mnt)); self.assertFalse(S["is_mounted"](app))
+        S["release_image"]("foo", one); self.assertTrue(S["is_mounted"](mnt), "the second user still has it")
+        S["release_image"]("foo", two); self.assertFalse(S["is_mounted"](mnt)); self.assertEqual(os.listdir(mnt), [])
         self.assertFalse(os.path.exists(ai), "moved, not copied")
         self.assertIsNone(self.call("cmd_uninstall", "--yes", "foo")[0])
         self.assertFalse(os.path.lexists(app)); self.assertFalse(os.path.lexists(f"{h}/Apps/.images"))
 
     def test_running_a_compressed_install_mounts_it_first_and_unmounts_it_after(self):
-        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); app = f"{h}/Apps/foo"; seen = []
-        self.addCleanup(lambda: S["is_mounted"](app) and S["fuse_unmount"](app))
+        self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage(); mnt = f"{h}/Apps/foo/.sbx-appimage"; seen = []
+        self.addCleanup(lambda: S["is_mounted"](mnt) and S["fuse_unmount"](mnt))
         self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
-        S["run_program"] = lambda prog, args, opts: seen.append((os.path.isfile(prog), S["is_mounted"](app))) or sys.exit(7)
+        S["run_program"] = lambda prog, args, opts: seen.append((os.path.isfile(prog), S["is_mounted"](mnt))) or sys.exit(7)
         with mock.patch.dict(os.environ, {"SBX_ACTIVE": ""}), mock.patch.object(os, "geteuid", return_value=1000):
             os.environ.pop("SBX_ACTIVE")
-            with self.assertRaises(SystemExit) as cm: S["run"](f"{app}/AppRun", [], {})
-        self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](app))
+            with self.assertRaises(SystemExit) as cm: S["run"](f"{mnt}/AppRun", [], {})
+        self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](mnt))
+
+    def test_an_older_compressed_install_still_mounts_on_its_program_folder(self):
+        h, S = self.home, self.S; app = f"{h}/Apps/foo"; img = f"{h}/Apps/.images/foo.AppImage"
+        os.makedirs(S["INSTALLED"]); os.makedirs(os.path.dirname(img)); open(img, "w").close()
+        with open(f"{S['INSTALLED']}/foo", "w") as f: f.write(f"{app}/AppRun\nimage={img}\n")
+        self.assertEqual(S["image_mount"]("foo"), app)
+
+    def test_reinstalling_updates_an_appdir_left_by_the_old_layout(self):
+        h, S = self.home, self.S; conf = f"{h}/appdir.conf"
+        with open(conf, "w") as f: f.write(f"setenv=APPDIR={h}/Apps/foo\n")
+        new = f"{h}/Apps/foo/.sbx-appimage"
+        self.assertTrue(S["ensure_setenv"](conf, "APPDIR", new, stale=(f"{h}/Apps/foo", new)))
+        self.assertEqual(self.read(conf), f"setenv=APPDIR={new}\n")
+        self.assertFalse(S["ensure_setenv"](conf, "APPDIR", "/other", stale=(f"{h}/Apps/foo",)), "your own value stays")
 
     def test_uninstalling_a_compressed_install_trashes_the_appimage_from_its_old_path(self):
         self.fuse_or_skip(); S = self.S; ai = self.appimage(); trashed = []
@@ -3594,12 +3608,12 @@ class Install(unittest.TestCase):
         self.assertIsNone(self.call("cmd_install", ai, "--unpacked")[0]); self.assertIsNone(S["installed_image"]("foo"), "--unpacked wins")
         self.call("cmd_uninstall", "--yes", "foo")
         self.fuse_or_skip(); S["image_tools"] = self.real_image_tools
-        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
+        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo/.sbx-appimage") and S["fuse_unmount"](f"{h}/Apps/foo/.sbx-appimage"))
         self.assertIsNone(self.call("cmd_install", ai)[0]); self.assertTrue(S["installed_image"]("foo"))
 
     def test_updating_an_appimage_keeps_how_it_was_installed(self):
         self.fuse_or_skip(); h, S = self.home, self.S; ai = self.appimage()
-        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo") and S["fuse_unmount"](f"{h}/Apps/foo"))
+        self.addCleanup(lambda: S["is_mounted"](f"{h}/Apps/foo/.sbx-appimage") and S["fuse_unmount"](f"{h}/Apps/foo/.sbx-appimage"))
         self.assertIsNone(self.call("cmd_install", ai, "--compressed")[0])
         self.appimage(); os.utime(ai, ns=(1, 1)); S["ask_to_replace"] = lambda n, d: True   # a new download
         S["move_to_trash"] = lambda p: shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)   # gio will not trash inside /tmp
