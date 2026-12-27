@@ -3552,6 +3552,15 @@ class Install(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm: S["run"](f"{mnt}/AppRun", [], {})
         self.assertEqual(cm.exception.code, 7); self.assertEqual(seen, [(True, True)]); self.assertFalse(S["is_mounted"](mnt))
 
+    def test_a_compressed_install_still_counts_as_an_installed_appimage(self):
+        h, S = self.home, self.S; app = f"{h}/Apps/foo"; img = f"{h}/Apps/.images/foo.AppImage"
+        os.makedirs(S["INSTALLED"]); os.makedirs(os.path.dirname(img)); open(img, "w").close()
+        record = f"{app}/.sbx-appimage/AppRun\n1:2\nimage={img}\n"
+        with open(f"{S['INSTALLED']}/foo", "w") as f: f.write(record)
+        self.assertTrue(S["installed_appimage"]("foo"))
+        with open(f"{S['INSTALLED']}/foo", "w") as f: f.write(record + "bundle=1\n")
+        self.assertFalse(S["installed_appimage"]("foo"), "one that came with other files is not replaced by a bare AppImage")
+
     def test_an_older_compressed_install_still_mounts_on_its_program_folder(self):
         h, S = self.home, self.S; app = f"{h}/Apps/foo"; img = f"{h}/Apps/.images/foo.AppImage"
         os.makedirs(S["INSTALLED"]); os.makedirs(os.path.dirname(img)); open(img, "w").close()

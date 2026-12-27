@@ -149,7 +149,9 @@ def is_double_click(a):
 
 
 def installed_appimage(name):
-    return installed_launcher(name) == f"{APPS}/{name}/AppRun" and installed_stamp(name) is not None
+    app = f"{APPS}/{name}"                                              # compressed installs keep AppRun in the hidden folder
+    return (not installed_value(name, "bundle") and installed_launcher(name) in (f"{app}/AppRun", f"{app}/{BUNDLE}/AppRun")
+            and installed_stamp(name) is not None)
 
 
 def should_ask(a, name):
