@@ -4613,7 +4613,7 @@ def cmd_install(a):
         if not fix: die("nothing installed", 0)
     os.makedirs(APPS, exist_ok=True)
     from_dir = os.path.isdir(src)
-    tmp = new = look = inner = None
+    tmp = new = look = inner = keep = None
     companions = packed = False
     ask_packed = compressed and not appimage
     kept = []
@@ -4670,12 +4670,15 @@ def cmd_install(a):
             if old and old != ident:       # same file name, other app: it would inherit this one's data and settings
                 die(f"{name} is '{old}', but this file " + (f"calls itself '{ident}'" if ident else "doesn't say what it is")
                     + f". To replace it anyway: sbx uninstall {name}, then install")
-        if replace and not compressed: kept = carry_over(name, dest, root)
+        if replace:
+            if compressed: keep = tempfile.mkdtemp(prefix=".keep.", dir=APPS); os.chmod(keep, 0o755)     # the image is read-only
+            kept = carry_over(name, dest, keep or root)
         if replace: remove_old()                                             # after the checks, so a bad file keeps the old one
         if not compressed: progress(f"moving it to {tilde(dest)}...", final=not sys.stderr.isatty())
         if compressed:
             fuse_unmount(tmp)
             os.rename(new, f"{APPS}/.images/{name}.AppImage"); placed = True
+            if keep: os.rename(keep, dest)
             os.makedirs(f"{dest}/{BUNDLE}"); mount_squashfs(f"{APPS}/.images/{name}.AppImage", f"{dest}/{BUNDLE}", off)
             rel = f"{BUNDLE}/{rel}"
         elif os.path.isdir(src): shutil.move(root, dest)
@@ -4683,6 +4686,7 @@ def cmd_install(a):
     except BaseException:
         if placed: drop_image(name); shutil.rmtree(dest, ignore_errors=True)
         if look: shutil.rmtree(look, ignore_errors=True)
+        if keep: shutil.rmtree(keep, ignore_errors=True)
         raise
     finally:
         if compressed and tmp:
@@ -4786,7 +4790,6 @@ def cmd_install(a):
 
 def carry_over(name, old, new):
     """Copy into NEW the files added or changed in OLD since NAME was installed, unless NEW has its own. Returns their relative paths."""
-    if installed_image(name) and not installed_value(name, "bundle"): return []
     since, launcher = os.stat(f"{INSTALLED}/{name}").st_mtime_ns, installed_launcher(name)
     base, kept = os.path.realpath(new) + "/", []
     for d, dirs, files in os.walk(old):

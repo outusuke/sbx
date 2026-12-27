@@ -3561,6 +3561,14 @@ class Install(unittest.TestCase):
         with open(f"{S['INSTALLED']}/foo", "w") as f: f.write(record + "bundle=1\n")
         self.assertFalse(S["installed_appimage"]("foo"), "one that came with other files is not replaced by a bare AppImage")
 
+    def test_updating_a_compressed_install_keeps_what_the_program_wrote_in_its_folder(self):
+        h, S = self.home, self.S; app = f"{h}/Apps/foo"; new = f"{h}/new"; img = f"{h}/Apps/.images/foo.AppImage"
+        os.makedirs(S["INSTALLED"]); os.makedirs(os.path.dirname(img)); os.makedirs(app); os.makedirs(new); open(img, "w").close()
+        with open(f"{S['INSTALLED']}/foo", "w") as f: f.write(f"{app}/.sbx-appimage/AppRun\n1:2\nimage={img}\n")
+        time.sleep(0.05)
+        with open(f"{app}/save.dat", "w") as f: f.write("x")
+        self.assertEqual(S["carry_over"]("foo", app, new), ["save.dat"])
+
     def test_an_older_compressed_install_still_mounts_on_its_program_folder(self):
         h, S = self.home, self.S; app = f"{h}/Apps/foo"; img = f"{h}/Apps/.images/foo.AppImage"
         os.makedirs(S["INSTALLED"]); os.makedirs(os.path.dirname(img)); open(img, "w").close()
