@@ -626,9 +626,11 @@ def add_launcher(src, ident, name=None, via=None, dry=False):
     for n in notes: warn(n)
     if text is None: return False
     value, conf_name = main_exec(text), None
-    if value and not notes and FILE_CODE.search(value):
-        prog = exec_program(value)
-        conf_name = name if name is not None else clean(prog) if prog else None
+    prog = exec_program(value) if value and not notes else None
+    # without --name, sbx-gui knows the program by the name sbx runs it under
+    if prog and name is None: text = add_settings_action(text, clean(prog))
+    if prog and FILE_CODE.search(value):
+        conf_name = name if name is not None else clean(prog)
     if dry:
         print(f"would write {tilde(dest)}")
         for line in text.splitlines():

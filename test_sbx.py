@@ -2771,6 +2771,17 @@ class Units(unittest.TestCase):
             self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx")[0], "no name, no program page to open")
         with mock.patch.dict(S, {"root_owned_gui": lambda: None}): self.assertNotIn("sbx-settings", S["rewrite_desktop"](plain, "/usr/bin/sbx", name="foo")[0])
 
+    def test_menu_entry_added_without_a_name_gets_the_settings_action(self):
+        S = self.S
+        src = f"{self.tmp}/google-chrome.desktop"
+        with open(src, "w") as f: f.write("[Desktop Entry]\nName=Chrome\nExec=/usr/bin/google-chrome-stable %U\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=/usr/bin/google-chrome-stable\n")
+        with mock.patch.dict(S, {"root_owned_gui": lambda: "/usr/local/bin/sbx-gui", "user_launchers": lambda: f"{self.tmp}/apps", "set_single_instance": lambda *a: None}), \
+                mock.patch.object(shutil, "which", lambda n: "/usr/bin/sbx"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(S["add_launcher"](src, "google-chrome"))
+        with open(f"{self.tmp}/apps/google-chrome.desktop") as f: t = f.read()
+        self.assertIn("Actions=new;sbx-settings;\n", t)
+        self.assertIn("Exec=/usr/local/bin/sbx-gui google-chrome-stable\n", t)
+
     def test_find_icon_follows_inner_links_and_reads_hicolor_and_diricon(self):
         S = self.S; png = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 256, 256) + b"\0" * 8
         desk, deep = b"[Desktop Entry]\nIcon=foo\n", "usr/share/icons/hicolor/256x256/apps/foo.png"
