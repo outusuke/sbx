@@ -33,5 +33,6 @@ try:
 except Exception as e:
     print(f"sbx: could not open outside the sandbox: {e}", file=sys.stderr)
     inside()
+# 1 is a cancel, so only 2 (portal failure) falls back
 if code[0] == 2: inside()
 '''

@@ -81,7 +81,7 @@ def build(prog, args, live=False, o=None):
     a += ["--new-session", "--clearenv"]
     if cfg["hostname"]: a += ["--hostname", "sbx"]
 
-    def put(src, blob, mode=0o600):                       # a private file next to the other helper files, removed when the run ends
+    def put(src, blob, mode=0o600):           # a private file next to the other helper files, removed when the run ends
         if not live: return                     # (a file, not an inherited descriptor: a wrapper such as pasta would close those)
         os.makedirs(os.path.dirname(src), mode=0o700, exist_ok=True)
         fd = os.open(src, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
