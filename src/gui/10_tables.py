@@ -45,6 +45,7 @@ GROUPS = [
         ("gnome_shell", "GNOME Shell integration", "Let the browser's GNOME Shell connector list and install extensions (the Shell asks you first; needs xdg-dbus-proxy)", False),
         ("gnome_shell_manage", "Manage GNOME Shell extensions", "Also let it enable, disable and uninstall extensions (needs GNOME Shell integration)", False),
         ("kde", "KDE Plasma integration", "Let the browser's Plasma integration show downloads as Plasma jobs, answer KRunner and the media controls, and keep the computer awake while it downloads (needs xdg-dbus-proxy)", False),
+        ("open_outside", "Open files with your desktop apps", "Opening a file from the program, such as a zip in the browser's downloads, uses your normal apps. Those apps run outside the sandbox, so only open files you trust. Needs portals and Open links and files.", False),
         ("theme", "Your fonts and themes", "Read-only access to your installed fonts, icons and GTK settings, so the program looks like your desktop", True),
         ("portal_location", "Location", "Let the app ask the desktop where you are.", True),
         ("portal_shortcuts", "Global shortcuts", "Let the app register keyboard shortcuts that work in any window.", True),
@@ -83,7 +84,7 @@ SHORT = {"net": "network", "net_private": "this computer private", "wayland": "W
          "portal_file_chooser": "file chooser portal", "portal_notification": "notifications", "portal_openuri": "open links", "portal_print": "print dialog", "portal_trash": "trash",
          "portal_email": "email", "portal_inhibit": "keep awake", "portal_network": "network state", "portal_screenshot": "screenshots", "portal_screencast": "screen sharing", "portal_location": "location",
          "tray": "tray icon", "mpris": "media keys", "a11y": "screen reader", "gnome_shell": "GNOME Shell extensions", "gnome_shell_manage": "manage extensions", "kde": "KDE Plasma integration", "portal_shortcuts": "global shortcuts", "portal_wallpaper": "wallpaper", "portal_launcher": "create launchers",
-         "folder": "own folder", "portal_remote_desktop": "remote desktop", "portal_input_capture": "input capture", "portal_secret": "secrets", "portal_background": "background", "portal_usb": "USB devices", "portal_clipboard": "shared clipboard", "portal_file_transfer": "drag and drop"}
+         "folder": "own folder", "open_outside": "desktop apps for files", "portal_remote_desktop": "remote desktop", "portal_input_capture": "input capture", "portal_secret": "secrets", "portal_background": "background", "portal_usb": "USB devices", "portal_clipboard": "shared clipboard", "portal_file_transfer": "drag and drop"}
 SENSITIVE = [".ssh", ".gnupg", ".aws"]          # replaced by the real list from sbx
 SYSTEM_PROGRAMS = ("/usr/", "/bin/", "/sbin/", "/lib/", "/opt/", "/snap/", "/nix/store/", "/gnu/store/", "/run/current-system/", "/var/lib/flatpak/")   # same as in sbx: where a system program lives
 SOURCE_RANK = {"System": 0, "Downloaded": 2}   # same order as `sbx list --all`: of the programs only run from the terminal, System first, Downloaded last

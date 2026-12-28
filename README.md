@@ -117,6 +117,7 @@ memory=2G
 
 - `talk=NAME` and `own=NAME` open a session-bus name through `xdg-dbus-proxy`. That gives full access to that service, so list only what the program needs.
 - `bluetooth=1`, `battery=1` and `avahi=1` open one system-bus name each. Bluetooth reaches nearby devices even with `net=0`, and Avahi lists the services on your local network.
+- `open_outside=1` opens a program's files (a zip in the browser's downloads) with your desktop apps, outside the sandbox. Needs `portals=1`.
 - `folder=1` starts a program in its own folder and shares it read-write. Your home, Downloads, Desktop, Documents and hidden folders are never shared.
 
 ## Test

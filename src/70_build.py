@@ -81,10 +81,10 @@ def build(prog, args, live=False, o=None):
     a += ["--new-session", "--clearenv"]
     if cfg["hostname"]: a += ["--hostname", "sbx"]
 
-    def put(src, blob):                         # a private file next to the other helper files, removed when the run ends
+    def put(src, blob, mode=0o600):                       # a private file next to the other helper files, removed when the run ends
         if not live: return                     # (a file, not an inherited descriptor: a wrapper such as pasta would close those)
         os.makedirs(os.path.dirname(src), mode=0o700, exist_ok=True)
-        fd = os.open(src, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = os.open(src, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
         with os.fdopen(fd, "wb") as f: f.write(blob)
         state["files"].append(src)
 
@@ -281,6 +281,14 @@ def build(prog, args, live=False, o=None):
         else: env[k] = v
     # without APPIMAGE some programs save next to their binary, which is read-only
     if "APPDIR" in env: env.setdefault("APPIMAGE", f"{HOME}/{name}.AppImage")
+    if cfg["open_outside"]:
+        if cfg["portals"] and cfg["portal_openuri"]:
+            shim = f"{rt}/sbx-bin/xdg-open"
+            put(f"{tag}.xdg-open", OPEN_SHIM.encode(), 0o700)
+            a += ["--ro-bind", f"{tag}.xdg-open", shim]
+            env["PATH"] = f"{os.path.dirname(shim)}:{env.get('PATH', '')}"
+        elif live:
+            warn("open_outside needs portals=1 and portal_openuri=1; ignored")
     for k, v in env.items(): a += ["--setenv", k, v]
     shared = [p for p, _ in shares]
     if live and cfg["portals"]:

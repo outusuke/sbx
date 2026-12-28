@@ -916,6 +916,27 @@ class Units(unittest.TestCase):
             self.assertFalse(any(c == "TMPDIR" for c in cmd2))
             self.assertFalse(any("/single/" in c for c in cmd2))
 
+    def test_open_outside_puts_its_xdg_open_first_on_path(self):
+        S = self.S
+        S["runtime_dir"] = lambda: f"{self.tmp}/run_open"
+        S["pasta_problem"] = lambda: None
+        S["bwrap_has"] = lambda flag: True
+        S["start_proxy"] = lambda *a: None
+        shim = f"{self.tmp}/run_open/sbx-bin/xdg-open"
+        def build(cfg):
+            _, cmd, st = S["build"]("/bin/true", [], True, cfg)
+            self.addCleanup(lambda: [f.close() for f in st["keep"]])
+            path = next(cmd[i + 2] for i, c in enumerate(cmd) if c == "--setenv" and cmd[i + 1] == "PATH")
+            return cmd, path.split(":")[0]
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}):
+            cmd, first = build({"open_outside": True})
+            self.assertEqual(first, os.path.dirname(shim))
+            src = cmd[cmd.index(shim) - 1]
+            self.assertEqual(os.stat(src).st_mode & 0o777, 0o700)
+            compile(S["OPEN_SHIM"], "xdg-open", "exec")
+            for off in ({}, {"open_outside": True, "portals": False}, {"open_outside": True, "portal_openuri": False}):
+                self.assertNotIn(shim, build(off)[0], off)
+
     def test_privacy_binds_a_minimal_passwd_without_the_full_name(self):
         S = self.S
         os.makedirs(f"{self.tmp}/run4")
