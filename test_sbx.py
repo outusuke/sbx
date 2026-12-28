@@ -5961,7 +5961,7 @@ class Gui(unittest.TestCase):
         keys = [r[0] for _, rows in G["GROUPS"] for r in rows]
         self.assertEqual(len(keys), len(set(keys)))                                                   # every switch once
         self.assertTrue(set(G["ADVANCED"]) <= set(keys)); self.assertNotIn("portal_screenshot", G["ADVANCED"])
-        self.assertTrue(all(k.startswith("portal_") for k in G["ADVANCED"]))
+        self.assertTrue(all(k == "open_outside" or k.startswith("portal_") for k in G["ADVANCED"]))
         self.assertIn("What can this program use?", G["GROUP_INFO"])
         for _, rows in G["GROUPS"]:
             for key, title, sub, _d in rows: self.assertNotIn("Works only when", sub, key)            # a switch that needs another says so by being greyed out

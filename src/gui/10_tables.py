@@ -31,6 +31,7 @@ GROUPS = [
         ("portal_file_chooser", "File chooser portal", "Pick files with the desktop's dialog, which can reach files outside the sandbox. Off: the app's own dialog, if it has one, sees only what the sandbox sees.", True),
         ("portal_notification", "Notifications", "Show desktop notifications.", True),
         ("portal_openuri", "Open links and files", "Let the app ask the desktop to open a link or file in another program.", True),
+        ("open_outside", "Open files with your desktop apps", "Opening a file from the program, such as a zip in the browser's downloads, uses your normal apps. Those apps run outside the sandbox, so only open files you trust. Needs portals and Open links and files.", False),
         ("portal_print", "Printing dialog", "Let the app use the desktop's print dialog.", True),
         ("portal_trash", "Move files to trash", "Let the app move files it can reach to the trash.", True),
         ("portal_email", "Compose email", "Let the app open your mail program with a new message.", True),
@@ -45,7 +46,6 @@ GROUPS = [
         ("gnome_shell", "GNOME Shell integration", "Let the browser's GNOME Shell connector list and install extensions (the Shell asks you first; needs xdg-dbus-proxy)", False),
         ("gnome_shell_manage", "Manage GNOME Shell extensions", "Also let it enable, disable and uninstall extensions (needs GNOME Shell integration)", False),
         ("kde", "KDE Plasma integration", "Let the browser's Plasma integration show downloads as Plasma jobs, answer KRunner and the media controls, and keep the computer awake while it downloads (needs xdg-dbus-proxy)", False),
-        ("open_outside", "Open files with your desktop apps", "Opening a file from the program, such as a zip in the browser's downloads, uses your normal apps. Those apps run outside the sandbox, so only open files you trust. Needs portals and Open links and files.", False),
         ("theme", "Your fonts and themes", "Read-only access to your installed fonts, icons and GTK settings, so the program looks like your desktop", True),
         ("portal_location", "Location", "Let the app ask the desktop where you are.", True),
         ("portal_shortcuts", "Global shortcuts", "Let the app register keyboard shortcuts that work in any window.", True),
@@ -75,7 +75,7 @@ SBX_VERSION = ""          # learned from `sbx schema`, so it is never a second c
 PRESET_VALUES = {}        # limits preset -> the memory, cpu and io it sets on this machine; learned from `sbx schema`
 CONTROLLERS = None        # the cgroup controllers your systemd user session manages (None: sbx can't tell); learned from `sbx schema`
 GROUP_INFO = {"What can this program use?": "Changes apply the next time the program starts. Everything else on your computer stays hidden from it."}      # a line under a group's title
-ADVANCED = ("portal_file_chooser", "portal_file_transfer", "portal_notification", "portal_openuri", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
+ADVANCED = ("portal_file_chooser", "portal_file_transfer", "portal_notification", "portal_openuri", "open_outside", "portal_print", "portal_trash", "portal_email", "portal_inhibit", "portal_network", "portal_location", "portal_shortcuts", "portal_wallpaper", "portal_launcher", "portal_remote_desktop", "portal_input_capture", "portal_secret", "portal_background", "portal_usb", "portal_clipboard")      # shown in one collapsed row, "More desktop portals"
 SWITCHES = {k: (t, s, d) for _, rows in GROUPS for k, t, s, d in rows}
 SHORT = {"net": "network", "net_private": "this computer private", "wayland": "Wayland", "wayland_strict": "strict Wayland", "x11": "X11", "gpu": "graphics", "gpu_render_only": "render-only graphics",
          "sound": "sound", "portals": "portals", "private": "private home", "hostname": "hostname", "privacy": "real name hidden", "userns": "user namespaces", "mount_api": "nested sandboxes", "allow_32bit": "32-bit programs",
@@ -107,7 +107,7 @@ CAN = (("gpu", "graphics"), ("sound", "sound"), ("camera", "camera"), ("input", 
        ("x11", "X11"), ("portals", "desktop portals"), ("tray", "tray icon"), ("mpris", "media keys"), ("a11y", "screen reader"), ("gnome_shell", "GNOME Shell extensions"), ("kde", "KDE Plasma integration"), ("kvm", "virtual machines"), ("ntsync", "Wine sync"), ("rocm", "AMD compute"), ("bluetooth", "Bluetooth"), ("battery", "battery state"), ("avahi", "network discovery"), ("ssh_agent", "your SSH agent"))
 DESKTOP_NAMES = {"GNOME": "GNOME Shell", "KDE": "KDE Plasma"}      # desktop -> the title of its expander; a new desktop is one line here and one in DESKTOP_ONLY
 DESKTOP_ONLY = {"gnome_shell": "GNOME", "gnome_shell_manage": "GNOME", "kde": "KDE"}      # switch -> the desktop it is for; hidden on the other one (see desktop_hidden())
-NEEDS = {"gnome_shell_manage": ("gnome_shell",), "net_private": ("net",), "gpu_render_only": ("gpu", "rocm"), "wayland_strict": ("wayland",), "mount_api": ("userns",)}      # key -> switches of which one must be on for it to do anything (portal_* need portals, see needs())
+NEEDS = {"gnome_shell_manage": ("gnome_shell",), "open_outside": ("portals",), "net_private": ("net",), "gpu_render_only": ("gpu", "rocm"), "wayland_strict": ("wayland",), "mount_api": ("userns",)}      # key -> switches of which one must be on for it to do anything (portal_* need portals, see needs())
 # Troubleshooting hints: a pattern in a failed run's log -> the one setting that usually fixes it. Each entry is
 # (pattern, setting, wanted value, title, why, only while these hold). A hint is shown only if the setting is not already as wanted.
 # SETTING is a switch (WANTED True/False), a list key such as "setenv" (WANTED "NAME=value", added by the button), or None for

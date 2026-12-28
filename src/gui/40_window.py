@@ -506,7 +506,7 @@ class Win(Adw.ApplicationWindow):
                 if box is None: g.add(r)
                 else:
                     if box not in boxes:
-                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="File chooser, notifications, links, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK_USE_PORTAL" if key in ADVANCED else "", use_markup=False)
+                        boxes[box] = Adw.ExpanderRow(title=box, subtitle="File chooser, notifications, links, desktop apps for files, printing, trash, email, keep awake, network state, location, shortcuts, wallpaper, launchers, remote control, secrets, background, GTK_USE_PORTAL" if key in ADVANCED else "", use_markup=False)
                         g.add(boxes[box])
                     boxes[box].add_row(r); holder[key] = boxes[box]
                     if key not in ADVANCED:
