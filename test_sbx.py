@@ -500,6 +500,14 @@ class Units(unittest.TestCase):
         path = f"{self.tmp}/info"; S["write_app_info"](path, "org.sbx.Run.tool")
         with open(path) as f: self.assertEqual(f.read(), f"[Application]\nname=org.sbx.Run.tool\n\n[Instance]\ninstance-id={os.getpid()}\n")
 
+    def test_net_wrap_stops_waiting_when_pasta_stays_as_pid_1(self):
+        S = self.S; ns = ["unshare", "-Urpf", "--mount-proc"]
+        if not shutil.which("unshare") or subprocess.run(ns + ["true"], capture_output=True).returncode: self.skipTest("needs user namespaces")
+        src = f"{self.tmp}/in"; open(src, "w").close()
+        sh = S["net_wrap"]([(S["SEC_FD"], "<", src)])[len(S["PASTA"]):]
+        r = subprocess.run(ns + ["sh", "-c", '"$@"; exit $?', "sh"] + sh + ["true"], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_net_wrap_opens_its_files_as_descriptors_for_bwrap(self):
         S = self.S; pasta = S["PASTA"]
         self.assertEqual(S["net_wrap"](), pasta)

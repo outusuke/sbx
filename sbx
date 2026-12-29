@@ -488,8 +488,10 @@ def net_wrap(files=(), linger=None):
     if not files: return PASTA
     opens = "; ".join(f'exec {fd}{op}"${i}"' for i, (fd, op, _) in enumerate(files, 1))
     # No exec: when bwrap's outer process exits, pasta's pid namespace ends and the kernel SIGKILLs everything in it, so this shell stays
-    # as pid 1 there, waits for the leftovers (w: until only it is left in /proc, or N polls of 0.05 s), then SIGTERM, then SIGKILL.
-    wait = 'w() { n=$1; i=0; while [ $i -lt $n ]; do set -- /proc/[0-9]*; [ $# -le 1 ] && return 0; sleep 0.05; i=$((i+1)); done; return 1; }'
+    # as the parent there, waits for the leftovers (w: until none remain, or N polls of 0.05 s), then SIGTERM, then SIGKILL.
+    # Some pasta versions stay as pid 1 above this shell, so neither counts as a leftover.
+    wait = ('w() { n=$1; i=0; while [ $i -lt $n ]; do l=; for p in /proc/[0-9]*; do case ${p#/proc/} in 1|$$) ;; *) l=1;; esac; done; '
+            '[ -z "$l" ] && return 0; sleep 0.05; i=$((i+1)); done; return 1; }')
     if linger_seconds(linger) is None: tail = f'"$@"; rc=$?; {wait}; until w 20; do :; done; exit $rc'     # sbx ends what is left when it is told to stop
     else: tail = f'"$@"; rc=$?; {wait}; w {linger_seconds(linger) * 20} || {{ kill -TERM -1; w {STOP_GRACE * 20} || kill -KILL -1; }}; exit $rc'
     return PASTA + ["/bin/sh", "-c", f'{opens}; shift {len(files)}; {tail}', "sh"] + [path for _, _, path in files]
